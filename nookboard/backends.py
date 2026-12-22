@@ -1,0 +1,225 @@
+"""Plugin backends: one sandboxed process per plugin, kept running while a widget needs it."""
+
+import asyncio
+import json
+import logging
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+log = logging.getLogger(__name__)
+
+MAX_LINE = 64 * 2**10
+MAX_LOGGED = 500
+STOP_TIMEOUT = 3
+FIRST_RETRY = 1
+LAST_RETRY = 300
+# A backend that ran this long was working, so its next failure is treated as a new one.
+STABLE_AFTER = 60
+
+TMP_SIZE = 16 * 2**20
+# What Python needs to resolve names, check certificates and know the time zone.
+ETC = ("resolv.conf", "hosts", "nsswitch.conf", "ssl", "ca-certificates", "localtime")
+
+
+@dataclass(frozen=True)
+class Launch:
+    """Everything that decides how a backend runs. If any of it changes, the backend is restarted."""
+
+    folder: Path
+    module: str
+    network: bool
+    start: str = field(repr=False)  # The first line it receives. Contains secrets, so keep it out of logs.
+    loaded: int  # Changes when the plugin is installed again, even with the same version.
+
+
+def sandbox(launch: Launch) -> list[str]:
+    """Hide the home folder, other processes and, unless allowed, the network."""
+    args = ["bwrap", "--unshare-all", "--die-with-parent", "--new-session"]
+    if launch.network:
+        args += ["--share-net"]
+    args += ["--clearenv", "--setenv", "PATH", "/usr/bin", "--setenv", "LANG", "C.UTF-8"]
+    args += ["--ro-bind", "/usr", "/usr", "--ro-bind", "/sys", "/sys", "--proc", "/proc", "--dev", "/dev"]
+    for name in ("bin", "lib", "lib64"):
+        args += ["--symlink", f"usr/{name}", f"/{name}"]
+    for name in ETC:
+        args += ["--ro-bind-try", f"/etc/{name}", f"/etc/{name}"]
+    args += ["--size", str(TMP_SIZE), "--tmpfs", "/tmp"]
+    args += ["--ro-bind", str(launch.folder), "/app", "--chdir", "/app"]
+    # The system's Python, not the core's environment: backends get the standard library only.
+    return [*args, "/usr/bin/python3", "-E", "-s", "-B", "-u", f"/app/{launch.module}"]
+
+
+async def _discard(stream: asyncio.StreamReader) -> None:
+    while await stream.read(MAX_LINE):
+        pass
+
+
+async def _stop(process: asyncio.subprocess.Process) -> None:
+    """Closing stdin asks the backend to finish. Keep reading, or it could block on a full pipe."""
+    process.stdin.close()
+    ended = asyncio.gather(process.wait(), _discard(process.stdout))
+    try:
+        await asyncio.wait({ended}, timeout=STOP_TIMEOUT)
+    finally:  # Also when cancelled in the middle of this.
+        if process.returncode is None:
+            process.kill()
+        await ended
+
+
+class Backend:
+    """One plugin's backend: its process, and the last thing it said."""
+
+    def __init__(self, plugin_id: str):
+        self.id = plugin_id
+        self.status = "stopped"
+        self.error: str | None = None
+        self.state: dict[str, Any] | None = None
+        self.updated: float | None = None  # time.monotonic() of the last state
+        self.version = 0  # Goes up with every change of the above.
+        self.launch: Launch | None = None
+        self.task: asyncio.Task | None = None
+        # Held as long as a process exists, so a replacement waits for the old one to end.
+        self._alone = asyncio.Lock()
+
+    def view(self) -> dict[str, Any]:
+        """What widgets get. An age instead of a time, as the Pi's clock may jump after it starts."""
+        age = None if self.updated is None else round(time.monotonic() - self.updated, 1)
+        return {"version": self.version, "status": self.status, "error": self.error, "state": self.state, "age": age}
+
+    def _change(self, status: str, error: str | None = None) -> None:
+        self.status, self.error = status, error
+        self.version += 1
+
+    def start(self, launch: Launch) -> asyncio.Task:
+        self._cancel()
+        self.launch = launch
+        self._change("starting")
+        self.task = asyncio.create_task(self._keep_running(launch), name=f"backend {self.id}")
+        return self.task
+
+    def stop(self, problem: str | None = None) -> None:
+        """Stop for good, or until the problem with its settings is solved."""
+        self._cancel()
+        self.launch, self.state, self.updated = None, None, None
+        status = "setup" if problem else "stopped"
+        if (status, problem) != (self.status, self.error):
+            self._change(status, problem)
+
+    def _cancel(self) -> None:
+        # Exactly once per task: a second cancel would interrupt the wait for its process to end.
+        if self.task:
+            self.task.cancel()
+            self.task = None
+
+    async def _keep_running(self, launch: Launch) -> None:
+        async with self._alone:
+            delay = FIRST_RETRY
+            while True:
+                began = time.monotonic()
+                problem = await self._run(launch)
+                if time.monotonic() - began >= STABLE_AFTER:
+                    delay = FIRST_RETRY
+                # Stays an error until the next attempt says something, so widgets do not flicker.
+                self._change("error", problem)
+                log.warning("backend %s: %s; next try in %d s", self.id, problem, delay)
+                await asyncio.sleep(delay)
+                delay = min(delay * 2, LAST_RETRY)
+
+    async def _run(self, launch: Launch) -> str:
+        """Run the process until it ends, and return why it did."""
+        try:
+            process = await asyncio.create_subprocess_exec(
+                *sandbox(launch), limit=MAX_LINE, stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+            )
+        except FileNotFoundError:
+            return "bubblewrap이 필요합니다. Pi에서 sudo apt install bubblewrap을 실행하세요"
+        except OSError as exc:
+            return f"백엔드를 실행할 수 없습니다: {exc}"
+        errors = asyncio.create_task(self._log_errors(process.stderr))
+        try:
+            process.stdin.write(launch.start.encode() + b"\n")
+            problem = await self._listen(process.stdout)
+        finally:
+            await _stop(process)
+            await errors
+        return problem or f"백엔드가 종료되었습니다 (코드 {process.returncode})"
+
+    async def _listen(self, stream: asyncio.StreamReader) -> str | None:
+        while True:
+            try:
+                line = await stream.readline()
+            except ValueError:
+                return f"백엔드가 {MAX_LINE // 2**10}KB보다 긴 메시지를 보냈습니다"
+            if not line:
+                return None
+            self._receive(line)
+
+    def _receive(self, line: bytes) -> None:
+        try:
+            message = json.loads(line)
+            # NaN and broken text parse, but could not be sent on to the display.
+            json.dumps(message, ensure_ascii=False, allow_nan=False).encode()
+        except (ValueError, RecursionError):
+            message = None
+        match message:
+            case {"type": "state", "state": dict(state)}:
+                self.state, self.updated = state, time.monotonic()
+                self._change("running")
+            case {"type": "error", "message": str(text)}:
+                self._change("error", text)
+            case _:
+                self._log(line)
+
+    async def _log_errors(self, stream: asyncio.StreamReader) -> None:
+        while True:
+            try:
+                line = await stream.readline()
+            except ValueError:
+                continue  # Too long to keep; the stream has already dropped it.
+            if not line:
+                return
+            self._log(line)
+
+    def _log(self, line: bytes) -> None:
+        log.warning("backend %s: %s", self.id, line.decode(errors="replace").rstrip()[:MAX_LOGGED])
+
+
+class Backends:
+    """All backends. Nothing runs before open() or after close()."""
+
+    def __init__(self):
+        self._backends: dict[str, Backend] = {}
+        self._tasks: set[asyncio.Task] = set()
+        self._open = False
+
+    def get(self, plugin_id: str) -> Backend:
+        return self._backends.setdefault(plugin_id, Backend(plugin_id))
+
+    def open(self) -> None:
+        self._open = True
+
+    def reconcile(self, wanted: dict[str, Launch | str]) -> None:
+        """Run exactly the wanted backends. Text instead of a launch says what keeps one from running.
+
+        Returns at once: processes end and start in the background.
+        """
+        if not self._open:
+            return
+        for plugin_id in self._backends.keys() | wanted.keys():
+            backend, want = self.get(plugin_id), wanted.get(plugin_id)
+            if not isinstance(want, Launch):
+                backend.stop(want)
+            elif want != backend.launch:
+                task = backend.start(want)
+                self._tasks.add(task)
+                task.add_done_callback(self._tasks.discard)
+
+    async def close(self) -> None:
+        """Stop everything and wait for it: "restart" replaces this process without ending its children."""
+        self.reconcile({})
+        self._open = False
+        if self._tasks:
+            await asyncio.wait(self._tasks)

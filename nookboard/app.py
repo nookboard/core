@@ -2,6 +2,7 @@
 
 import asyncio
 import hashlib
+import json
 import secrets
 import socket
 from collections.abc import Callable
@@ -17,12 +18,14 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from .access import CODE_LIFETIME, Devices, Pairing, is_lan, is_local_name, is_loopback, lan_address
+from .backends import Backends, Launch
 from .config import Config, ConfigStore, Placement
 from .device import DeviceControl, DeviceError, reachable
 from .install import MAX_UPLOAD, InstallError, install, installed, remove
 from .plugins import Registry, discover
 from .screen import Screen, ScreenControl, ScreenError
 from .store import STORE_URL, Store, StoreError
+from .vault import Vault
 
 STATIC = Path(__file__).parent / "static"
 COOKIE = "nookboard_device"
@@ -39,6 +42,10 @@ class NetworkName(BaseModel):
 
 class NetworkLogin(NetworkName):
     password: str | None = Field(default=None, max_length=64)
+
+
+class SecretValue(BaseModel):
+    value: str = Field(min_length=1, max_length=8192)
 
 
 class Draft(BaseModel):
@@ -98,6 +105,45 @@ def settings_errors(draft: Draft, registry: Registry) -> list[str]:
     return errors
 
 
+def wanted_backends(config: Config, registry: Registry, vault: Vault) -> dict[str, Launch | str]:
+    """The backends of all widgets on the display: how to run each, or what is wrong with its settings."""
+    placed: dict[str, list[Placement]] = {}
+    for item in (item for page in effective_pages(config, registry) for item in page):
+        if item.plugin not in config.disabled and registry.widget(item.plugin, item.widget):
+            placed.setdefault(item.plugin, []).append(item)
+
+    wanted: dict[str, Launch | str] = {}
+    for plugin_id, items in placed.items():
+        plugin = registry.plugins[plugin_id]
+        manifest, backend = plugin.manifest, plugin.manifest.backend
+        if backend is None:
+            continue
+        # Saved settings were valid, but an update may have changed what the plugin expects.
+        values = {plugin_id: config.plugin_settings.get(plugin_id, {})}
+        errors = settings_errors(Draft(pages=[items], disabled=[], plugin_settings=values), registry)
+        # Only what the plugin asks for now: an older version may have used others.
+        secrets = {name: value for name, value in vault.values(plugin_id).items() if name in manifest.secrets}
+        errors += [
+            f"비밀값이 필요합니다: {info.title}"
+            for name, info in manifest.secrets.items() if info.required and name not in secrets
+        ]
+        if errors:
+            wanted[plugin_id] = "\n".join(errors)
+            continue
+        start = {
+            "type": "start",
+            "settings": manifest.defaults() | values[plugin_id],
+            "secrets": secrets,
+            "widgets": [
+                {"widget": i.widget, "settings": registry.widget(plugin_id, i.widget).defaults() | i.settings}
+                for i in items
+            ],
+        }
+        folder = plugin.path.resolve() / "backend"
+        wanted[plugin_id] = Launch(folder, backend.module, backend.network, json.dumps(start), plugin.loaded)
+    return wanted
+
+
 def denied(request: Request, devices: Devices, preview: str) -> str | None:
     """Return why a request is refused, or None. Paths not listed here need a paired device."""
     client = request.client.host if request.client else ""
@@ -138,7 +184,9 @@ def create_app(
     registry = discover(*roots)
     store = ConfigStore(config_path)
     devices = Devices(config_path.with_name("devices.json"))
+    vault = Vault(config_path.with_name("secrets.json"))
     pairing = Pairing()
+    backends = Backends()
     boot = secrets.token_hex(4)
     reloads = 0
     # Previews run plugin code in a sandboxed frame, which sends no cookies. This path stands in for
@@ -150,9 +198,12 @@ def create_app(
     @asynccontextmanager
     async def lifespan(_: FastAPI):
         task = asyncio.create_task(screen.apply_at_startup(store.config.screen)) if store.config.screen else None
+        backends.open()
+        run_backends()
         yield
         if task:
             task.cancel()
+        await backends.close()
 
     app = FastAPI(title="Nookboard", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 
@@ -191,6 +242,17 @@ def create_app(
         csp = "default-src 'self'; img-src 'self' data: blob:; frame-ancestors 'none'; base-uri 'none'"
         return FileResponse(STATIC / "admin.html", headers={"Content-Security-Policy": csp})
 
+    def backend_views() -> dict[str, dict[str, Any]]:
+        return {id: backends.get(id).view() for id, p in registry.plugins.items() if p.manifest.backend}
+
+    def backend_status() -> dict[str, dict[str, Any]]:
+        return {id: {"status": v["status"], "error": v["error"]} for id, v in backend_views().items()}
+
+    @app.get(f"{preview}/backends")
+    async def preview_backends():
+        """The running backends, which know only the saved settings and not the previewed ones."""
+        return backend_views()
+
     @app.get("/api/display/state")
     async def display_state():
         return {
@@ -198,6 +260,7 @@ def create_app(
             "revision": store.config.revision,
             "pages": layout(store.config, registry),
             "loop": store.config.loop,
+            "backends": backend_views(),
             "paired": bool(devices.items),
             "pairing": pairing.id,
         }
@@ -292,12 +355,17 @@ def create_app(
             "config_error": store.error,
             "plugins": [p.manifest for p in registry.plugins.values()],
             "plugin_errors": registry.errors,
+            "backends": backend_status(),
+            "secrets": vault.names(),
             "installed": installed(installed_dir),
             "devices": [
                 d.model_dump(exclude={"token_hash"}) | {"current": d is request.state.device}
                 for d in devices.items
             ],
         }
+
+    def run_backends() -> None:
+        backends.reconcile(wanted_backends(store.config, registry, vault))
 
     async def change_config(config: Config) -> None:
         """Save a config, once the screen has accepted its part of it."""
@@ -311,11 +379,13 @@ def create_app(
                 # Undo needs to know what the system had before the first change.
                 store.config = store.config.model_copy(update={"screen": before})
         store.save(config)
+        run_backends()
 
     def rescan() -> None:
         nonlocal registry, reloads
         registry = discover(*roots)
         reloads += 1  # A page cannot replace a widget it already loaded, so the display must reload.
+        run_backends()
 
     def reserved() -> set[str]:
         """Every folder in the development folder, including one that is broken right now."""
@@ -324,6 +394,10 @@ def create_app(
     @app.get("/api/admin/state")
     async def admin_state(request: Request):
         return await admin_view(request)
+
+    @app.get("/api/admin/backends")
+    async def admin_backends():
+        return backend_status()
 
     @app.put("/api/admin/config")
     async def save_config(body: ConfigUpdate, request: Request):
@@ -403,6 +477,7 @@ def create_app(
         async with changing:
             if not remove(installed_dir, plugin_id):
                 raise HTTPException(404, "설치한 플러그인이 아닙니다")
+            vault.forget(plugin_id)
             rescan()
             config = store.config
             pages = config.pages and [[i for i in page if i.plugin != plugin_id] for page in config.pages]
@@ -414,6 +489,21 @@ def create_app(
             if cleaned != config:
                 store.save(cleaned)
         return await admin_view(request)
+
+    # Secrets can be replaced or deleted, but no request ever returns one.
+    @app.put("/api/admin/plugins/{plugin_id}/secrets/{name}", status_code=204)
+    async def set_secret(plugin_id: str, name: str, body: SecretValue):
+        plugin = registry.plugins.get(plugin_id)
+        if plugin is None or name not in plugin.manifest.secrets:
+            raise HTTPException(404, "플러그인에 없는 비밀값입니다")
+        vault.set(plugin_id, name, body.value)
+        run_backends()
+
+    @app.delete("/api/admin/plugins/{plugin_id}/secrets/{name}", status_code=204)
+    async def remove_secret(plugin_id: str, name: str):
+        if not vault.remove(plugin_id, name):
+            raise HTTPException(404, "저장된 비밀값이 없습니다")
+        run_backends()
 
     @app.delete("/api/admin/devices/{device_id}", status_code=204)
     async def remove_device(device_id: str):

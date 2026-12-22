@@ -5,6 +5,8 @@ v1 전까지는 예고 없이 바뀔 수 있습니다.
 ```text
 clock/
 ├── manifest.json
+├── backend/     # 선택 사항. Pi에서 실행되고 브라우저에는 공개되지 않음
+│   └── main.py
 └── ui/          # 브라우저에 공개되는 유일한 폴더
     └── digital.js
 ```
@@ -19,6 +21,8 @@ clock/
 | `description` | 스토어에 보이는 한 줄 설명. 선택 사항 |
 | `widgets` | 위젯 목록. 하나 이상 필요 |
 | `settings` | 플러그인 공통 설정의 JSON Schema. 선택 사항이며 모든 위젯에 적용 |
+| `backend` | 백엔드의 `module`(`backend/` 바로 아래의 Python 파일)과 `network`(기본값 `false`). 선택 사항 |
+| `secrets` | 백엔드에만 전달되는 [비밀값](#비밀값). 선택 사항 |
 
 위젯 필드:
 
@@ -30,7 +34,7 @@ clock/
 
 설정 폼은 `boolean`, `string`, `integer`, `number`와 `enum`, 이름을 붙인 선택지
 (`"oneOf": [{ "const": "a", "title": "가" }]`)를 지원하며 `title`, `description`, `default`,
-`required`, `minimum`, `maximum`, `maxLength`를 반영합니다. 설정값은 브라우저로 전달되므로 비밀값을 넣지 마세요.
+`required`, `minimum`, `maximum`, `maxLength`를 반영합니다. 설정값은 브라우저로 전달되므로 비밀값을 넣지 마세요. 비밀값은 [백엔드](#비밀값)에서만 쓸 수 있습니다.
 
 ## 위젯
 
@@ -90,6 +94,75 @@ title.style.fontFamily = `var(--nb-font-${this.settings.titleFont})`;
 관리 화면의 미리보기는 같은 위젯을 격리된 프레임에서 실행합니다. 그 안에서는 쿠키와 `localStorage`를 쓸 수 없으니
 없어도 동작하게 만드세요.
 
+## 백엔드
+
+브라우저에서 할 수 없는 일은 Pi에서 실행되는 Python 프로그램에 맡길 수 있습니다. 위젯이 화면에 하나라도 있으면 코어가 실행하고,
+죽으면 다시 실행합니다. 이유와 자세한 규칙은 [설계 문서](plugin-backend.md)에 있습니다.
+
+```json
+"backend": { "module": "main.py", "network": false }
+```
+
+코어는 stdin으로 설정을 한 줄 보냅니다. 백엔드는 stdout으로 상태를 보냅니다. 모두 한 줄짜리 JSON이고 최대 64KB입니다.
+
+```python
+import json, sys, threading
+
+start = json.loads(sys.stdin.readline())  # settings: 플러그인 공통 설정, widgets: 화면에 놓인 위젯과 설정
+stop = threading.Event()
+threading.Thread(target=lambda: (sys.stdin.read(), stop.set()), daemon=True).start()
+
+while True:
+    with open("/sys/class/thermal/thermal_zone0/temp") as file:
+        celsius = int(file.read()) / 1000
+    print(json.dumps({"type": "state", "state": {"celsius": celsius}}))
+    if stop.wait(5):
+        break
+```
+
+- `state`는 객체이고, 매번 전체를 보냅니다. 문제가 생기면 `{"type": "error", "message": "..."}`를 보냅니다.
+- stdin이 닫히면 3초 안에 끝내세요. 설정이 바뀌면 새 설정으로 다시 실행됩니다.
+- 표준 라이브러리만 쓸 수 있습니다. 홈 폴더와 다른 플러그인은 보이지 않고, 파일은 `/tmp`에만 쓸 수 있으며 끝나면 사라집니다.
+- 인터넷이나 내부망에 연결하려면 `network`를 `true`로 두세요.
+- stderr와 JSON이 아닌 출력은 서버 로그에 남습니다. `journalctl --user -u nookboard -f`로 볼 수 있습니다.
+
+위젯은 `backend` 속성으로 마지막 상태를 받습니다. 바뀌면 `nb-backend` 이벤트가 오며, 최대 2초 늦을 수 있습니다.
+
+```js
+export default class extends HTMLElement {
+  connectedCallback() {
+    this.addEventListener("nb-backend", () => this.update());
+    this.update();
+  }
+  update() {
+    const { state, error } = this.backend;
+    this.textContent = state ? `${state.celsius.toFixed(1)}°C` : (error ?? "불러오는 중");
+  }
+}
+```
+
+| 속성 | 설명 |
+|---|---|
+| `status` | `starting`, `running`, `error`, `setup`(설정이 더 필요함), `stopped`(실행 중이 아님) |
+| `state` | 마지막 상태. 첫 상태가 오기 전에는 `null` |
+| `error` | 오류 내용 또는 `null`. 오류가 나도 마지막 `state`는 남음 |
+| `updatedAt` | 마지막 `state`를 받은 시각(밀리초) 또는 `null`. 오래된 값을 숨길 때 사용 |
+
+미리보기에는 저장된 설정으로 실행 중인 백엔드의 상태가 나옵니다. 아직 저장하지 않은 플러그인은 `stopped`이니, 그때도 보기 좋게 만드세요.
+
+### 비밀값
+
+토큰이나 비밀번호는 `settings`가 아니라 `secrets`에 선언하세요. 사용자는 관리 화면의 **설치됨**에서 입력합니다.
+
+```json
+"secrets": {
+  "token": { "title": "액세스 토큰", "description": "프로필 → 보안에서 만듭니다", "required": true }
+}
+```
+
+백엔드는 `start["secrets"].get("token")`으로 읽습니다. 저장된 값은 위젯, 미리보기, 관리 화면 어디에도 전달되지 않습니다.
+`required`인 값이 없으면 백엔드는 실행되지 않고 `status`가 `setup`이 됩니다. 비밀값을 출력하거나 `state`, 오류 메시지에 넣지 마세요.
+
 ## 배포
 
 [plugins 저장소](https://github.com/nookboard/plugins)의 최상위에 플러그인 폴더를 추가하면 스토어에 나타납니다.
@@ -100,4 +173,4 @@ title.style.fontFamily = `var(--nb-font-${this.settings.titleFont})`;
 
 ## 아직 없는 것
 
-플러그인 백엔드, 실시간 상태 구독, 명령 전송, 비밀값 보관.
+위젯에서 백엔드로 명령 보내기.

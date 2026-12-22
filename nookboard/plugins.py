@@ -3,7 +3,7 @@
 import logging
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from jsonschema import Draft202012Validator, SchemaError
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -59,6 +59,21 @@ class Widget(Configurable):
     module: str = Field(pattern=r"^[A-Za-z0-9_-]+\.js$")
 
 
+class BackendInfo(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    module: str = Field(pattern=r"^[A-Za-z0-9_-]+\.py$")
+    network: bool = False
+
+
+class SecretInfo(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: str
+    description: str = ""
+    required: bool = False
+
+
 class Manifest(Configurable):
     api: Literal[0]
     id: str = Id
@@ -66,6 +81,8 @@ class Manifest(Configurable):
     version: str
     description: str = ""
     widgets: list[Widget] = Field(min_length=1)
+    backend: BackendInfo | None = None
+    secrets: dict[Annotated[str, Field(pattern=r"^[A-Za-z][A-Za-z0-9_-]*$")], SecretInfo] = {}
 
     @model_validator(mode="after")
     def unique_widgets(self):
@@ -74,11 +91,22 @@ class Manifest(Configurable):
             raise ValueError("widget ids must be unique")
         return self
 
+    @model_validator(mode="after")
+    def secrets_need_backend(self):
+        if self.secrets and not self.backend:
+            raise ValueError("only a backend can use secrets")
+        return self
+
+    def files(self) -> list[str]:
+        """The files that must exist for this plugin to work."""
+        return [f"ui/{w.module}" for w in self.widgets] + ([f"backend/{self.backend.module}"] if self.backend else [])
+
 
 @dataclass
 class Plugin:
     manifest: Manifest
     path: Path
+    loaded: int  # Differs after every install, even of the same version.
 
 
 @dataclass
@@ -94,9 +122,9 @@ class Registry:
 
 def load(folder: Path) -> Manifest:
     manifest = Manifest.model_validate_json((folder / "manifest.json").read_bytes())
-    for widget in manifest.widgets:
-        if not (folder / "ui" / widget.module).is_file():
-            raise ValueError(f"missing ui/{widget.module}")
+    for file in manifest.files():
+        if not (folder / file).is_file():
+            raise ValueError(f"missing {file}")
     return manifest
 
 
@@ -108,6 +136,7 @@ def discover(*roots: Path) -> Registry:
         if folder.name.startswith("."):
             continue
         try:
+            loaded = folder.stat().st_ctime_ns
             manifest = load(folder)
             if manifest.id != folder.name:
                 raise ValueError(f"id {manifest.id!r} must match folder name {folder.name!r}")
@@ -117,5 +146,5 @@ def discover(*roots: Path) -> Registry:
             log.warning("plugin %s skipped: %s", folder.name, exc)
             registry.errors[folder.name] = str(exc)
         else:
-            registry.plugins[manifest.id] = Plugin(manifest, folder)
+            registry.plugins[manifest.id] = Plugin(manifest, folder, loaded)
     return registry

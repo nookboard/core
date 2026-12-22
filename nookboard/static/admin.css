@@ -81,6 +81,8 @@ input[type="checkbox"] { flex: none; width: 24px; min-height: 24px; accent-color
 .field { display: grid; gap: .25rem; margin-top: .75rem; }
 .field.toggle { display: flex; align-items: center; justify-content: space-between; min-height: 44px; margin-top: .25rem; }
 li { padding: .5rem 0; border-bottom: 1px solid var(--line); }
+.secret { margin-top: .75rem; }
+.secret > .row { margin-top: .25rem; }
 .plugin-settings { padding: 0 0 .5rem 1rem; }
 #device-list, #plugin-list { margin-bottom: 1rem; }
 .hint { margin: .25rem 0; color: var(--muted); font-size: .875rem; }
