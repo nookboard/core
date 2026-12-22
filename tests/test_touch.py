@@ -27,6 +27,27 @@ def test_a_vertical_move_turns_nothing():
     assert touch.move(150, 200) == 0
 
 
+def pull(touch, start, end, now=1):
+    touch.press(*start, WIDTH, now)
+    touch.move(*end)
+    return touch.release(*end, now + 0.3)
+
+
+@pytest.mark.parametrize(("start", "end", "expected"), [
+    ((200, 50), (210, 150), "pull"), ((20, 20), (20, 150), "pull"),
+    ((200, 50), (200, 130), None), ((200, 200), (200, 50), None), ((200, 50), (260, 150), None),
+])
+def test_only_a_long_straight_pull_refreshes(start, end, expected):
+    assert pull(Touch(), start, end) == expected
+
+
+def test_a_pull_counts_once_when_the_screen_loses_the_finger():
+    touch = Touch()
+    assert pull(touch, (200, 50), (200, 150)) == "pull"
+    assert pull(touch, (200, 155), (200, 260), 1.4) is None
+    assert pull(touch, (200, 50), (200, 150), 5) == "pull"
+
+
 def test_a_swipe_goes_on_when_the_screen_loses_the_finger():
     touch = Touch()
     touch.press(300, 100, WIDTH, 1)

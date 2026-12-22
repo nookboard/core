@@ -1,8 +1,9 @@
-"""Tells swipes and corner taps apart. Knows nothing about windows, so tests can feed it times and places."""
+"""Tells swipes, pulls and corner taps apart. Knows nothing about windows, so tests can feed it times and places."""
 
 import math
 
 SWIPE_PX = 40
+PULL_PX = 90  # Down, to refresh. Longer than a swipe, so that a crooked one does not count.
 # Resistive touchscreens lose a light finger for a moment, so a quick new press continues the same swipe.
 REJOIN = 0.15
 # Two taps in a top corner open a panel: the device settings on the left, pairing on the right.
@@ -43,8 +44,13 @@ class Touch:
         return -1 if dx > 0 else 1
 
     def release(self, x: float, y: float, now: float) -> str | None:
-        """The corner that was tapped twice, if any."""
+        """The corner that was tapped twice, "pull" after pulling down, or None."""
         self._released = now
+        dx, dy = x - self._from[0], y - self._from[1]
+        if not self._turned and dy >= PULL_PX and dy > 2 * abs(dx):
+            self._turned = True  # The same finger must not do anything else.
+            self._tapped = NEVER
+            return "pull"
         if self._corner is None:
             return None
         if math.dist((x, y), self._press) > TAP_MOVE_PX:

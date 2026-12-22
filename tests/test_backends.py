@@ -194,7 +194,7 @@ def test_crashing_backend_is_retried_with_growing_delays(live, monkeypatch):
     sleep = backends.asyncio.sleep
 
     async def record(seconds):
-        if seconds > 100:  # The daily check for updates.
+        if seconds >= 30:  # The checks for updates and of the Wi-Fi.
             await sleep(seconds)
         waits.append(seconds)
         await sleep(0)

@@ -96,8 +96,9 @@ class Backend:
 
     def start(self, launch: Launch) -> asyncio.Task:
         self._cancel()
-        # The widgets may be others now, so their old views could end up in the wrong places.
-        self.launch, self.views = launch, {}
+        if launch != self.launch:
+            # The widgets may be others now, so their old views could end up in the wrong places.
+            self.launch, self.views = launch, {}
         self._change("starting")
         self.task = asyncio.create_task(self._keep_running(launch), name=f"backend {self.id}")
         return self.task
@@ -226,9 +227,18 @@ class Backends:
             if not isinstance(want, Launch):
                 backend.stop(want)
             elif want != backend.launch:
-                task = backend.start(want)
-                self._tasks.add(task)
-                task.add_done_callback(self._tasks.discard)
+                self._start(backend, want)
+
+    def _start(self, backend: Backend, launch: Launch) -> None:
+        task = backend.start(launch)
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+    def fetch_again(self) -> None:
+        """Restart the backends that use the network. Their last views stay until there are new ones."""
+        for backend in self._backends.values():
+            if backend.launch and backend.launch.network:
+                self._start(backend, backend.launch)
 
     async def close(self) -> None:
         """Stop everything and wait for it: "restart" replaces this process without ending its children."""

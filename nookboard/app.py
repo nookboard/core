@@ -22,6 +22,7 @@ from . import __version__
 from .access import CODE_LIFETIME, Devices, Pairing, is_lan, is_local_name, is_loopback, lan_address, screen_token
 from .backends import Backend, Backends, Launch
 from .config import Config, ConfigStore, Placement
+from .connection import Connection
 from .device import DeviceControl, DeviceError, reachable
 from .install import MAX_UPLOAD, InstallError, back, install, installed, previous_versions, remove
 from .local import HEADER, TOKEN
@@ -209,6 +210,12 @@ def create_app(
     pairing = Pairing()
     backends = Backends()
     pictures = Preview(backends)
+
+    async def online() -> bool:
+        host = urlsplit(store_url).hostname
+        return bool(lan_address() and host and await reachable(host))
+
+    connection = Connection(device, online, backends.fetch_again)
     boot = secrets.token_hex(4)
     displayed = False  # Whether the Pi's screen has asked for its pages.
     # Changing the screen takes a moment, and no other change may slip in meanwhile.
@@ -221,8 +228,10 @@ def create_app(
         pictures.open()
         run_backends()
         checking = asyncio.create_task(updates.keep_checking())
+        keeping = asyncio.create_task(connection.keep())
         yield
         checking.cancel()
+        keeping.cancel()
         if task:
             task.cancel()
         await pictures.close()
@@ -328,13 +337,20 @@ def create_app(
 
     @app.get("/api/device/status")
     async def device_status():
-        host = urlsplit(store_url).hostname
         address = lan_address()
         return {
             "name": socket.gethostname(),
             "address": address and f"{address}:{port}",
-            "internet": bool(address and host and await reachable(host)),
+            "internet": await online(),
         }
+
+    @app.post("/api/device/refresh", status_code=204)
+    async def refresh():
+        try:
+            # Finish even if the screen goes away, as when joining a network.
+            await asyncio.shield(connection.refresh())
+        except DeviceError as exc:
+            raise HTTPException(503, str(exc)) from None
 
     @app.get("/api/device/networks")
     async def networks(rescan: bool = False):

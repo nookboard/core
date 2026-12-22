@@ -1,18 +1,28 @@
 """The device itself: its Wi-Fi, controlled through NetworkManager's nmcli, rebooting and powering off."""
 
 import asyncio
+import json
 import os
 import re
+from enum import Enum
 
 from pydantic import BaseModel
 
 TIMEOUT = 10
 SCAN_TIMEOUT = 25
 CONNECT_WAIT = 40
+PING_WAIT = 2
 
 
 class DeviceError(Exception):
     pass
+
+
+class Link(Enum):
+    FINE = "fine"  # Or not our business: a cable, Wi-Fi that is switched off, a network without a router.
+    BUSY = "connecting"
+    LOST = "not connected"
+    DEAD = "connected, but the router does not answer"
 
 
 class Network(BaseModel):
@@ -82,6 +92,17 @@ def explain(error: str) -> str:
 
 def valid_password(password: str) -> bool:
     return bool(re.fullmatch(r"[ -~]{8,63}|[0-9a-fA-F]{64}", password))
+
+
+async def answers(gateway: str, interface: str) -> bool:
+    try:
+        await run("ping", "-c", "1", "-W", str(PING_WAIT), "-I", interface, gateway)
+        return True
+    except DeviceError:
+        pass
+    # Some routers ignore pings, but none can work without telling its hardware address.
+    known = json.loads(await run("ip", "-j", "neigh", "show", gateway, "dev", interface) or "[]")
+    return any(not {"FAILED", "INCOMPLETE"} & set(entry.get("state", [])) for entry in known)
 
 
 class DeviceControl:
@@ -189,6 +210,44 @@ class DeviceControl:
             await run("nmcli", "connection", "delete", "uuid", uuid)
         except DeviceError:
             pass  # A leftover profile does no harm.
+
+    async def link(self) -> Link:
+        if self._changing.locked():
+            return Link.BUSY
+        out = await run("nmcli", "-t", "-f", "DEVICE,TYPE,STATE", "device")
+        wifi = {name: state for name, kind, state in rows(out) if kind == "wifi"}
+        routes = json.loads(await run("ip", "-j", "-4", "route", "show", "default") or "[]")
+        if routes:
+            route = min(routes, key=lambda r: r.get("metric", 0))
+            if wifi.get(route["dev"]) != "connected" or "gateway" not in route:
+                return Link.FINE
+            return Link.FINE if await answers(route["gateway"], route["dev"]) else Link.DEAD
+        if any(state.startswith("connecting") for state in wifi.values()):
+            return Link.BUSY
+        if "disconnected" in wifi.values() and "connected" not in wifi.values():
+            return Link.LOST
+        return Link.FINE
+
+    async def reconnect(self) -> None:
+        """Join the current network again. Without one, the strongest saved network that can be joined."""
+        async with self._changing:
+            if current := await self._active():
+                choices = [current]
+            else:
+                found, saved = await self._scan(True), await self._saved()
+                near = sorted(found.keys() & saved.keys(), key=lambda ssid: -found[ssid].signal)
+                choices = [uuid for ssid in near for uuid in saved[ssid] if await self._automatic(uuid)]
+            problem = "저장된 네트워크를 찾을 수 없습니다"
+            for uuid in choices:
+                try:
+                    return await self._up(uuid)
+                except DeviceError as exc:
+                    problem = explain(str(exc))
+            raise DeviceError(problem)
+
+    async def _automatic(self, uuid: str) -> bool:
+        out = await run("nmcli", "-t", "-f", "connection.autoconnect", "connection", "show", "uuid", uuid)
+        return out.strip().endswith(":yes")
 
     async def forget(self, ssid: str) -> None:
         async with self._changing:

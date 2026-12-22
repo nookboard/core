@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 
 from nookboard.app import create_app, wanted_backends
 from nookboard.config import ConfigStore
-from nookboard.device import DeviceError
+from nookboard.device import DeviceError, Link
 from nookboard.local import HEADER, TOKEN
 from nookboard.plugins import discover
 from nookboard.screen import Screen, ScreenError, ScreenInfo
@@ -50,6 +50,14 @@ class FakeScreen:
 class FakeDevice:
     def __init__(self):
         self.calls = []
+        self.state = Link.FINE
+
+    async def link(self):
+        return self.state
+
+    async def reconnect(self):
+        self.calls.append(("reconnect",))
+        self.state = Link.FINE
 
     async def networks(self, rescan):
         raise DeviceError("no wifi")

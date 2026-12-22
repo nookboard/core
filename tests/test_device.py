@@ -1,9 +1,10 @@
 import asyncio
+import json
 
 import pytest
 
 from nookboard import device
-from nookboard.device import DeviceControl, DeviceError
+from nookboard.device import DeviceControl, DeviceError, Link
 
 WRONG_PASSWORD = "Error: Connection activation failed: Secrets were required, but not provided."
 
@@ -17,10 +18,23 @@ class FakeNmcli:
         self.active = "u-home"
         self.broken = set()  # SSIDs that cannot be joined
         self.ups = []
+        self.devices = "wlan0:wifi:connected\np2p-dev-wlan0:wifi-p2p:disconnected\neth0:ethernet:unavailable\n"
+        self.routes = [{"dev": "wlan0", "gateway": "192.168.0.1", "metric": 600}]
+        self.ping, self.neighbor = True, "REACHABLE"
 
     async def __call__(self, command, *args, timeout=0):
         args = [a for a in args if a not in ("-t",)]
         text = " ".join(args)
+        if command == "ping":
+            if not self.ping:
+                raise DeviceError("no answer")
+            return ""
+        if command == "ip":
+            return json.dumps(self.routes if "route" in args else [{"state": [self.neighbor]}])
+        if "DEVICE,TYPE,STATE" in args:
+            return self.devices
+        if "connection.autoconnect" in args and "show" in args:
+            return f"connection.autoconnect:{self.profiles[args[-1]]['auto']}\n"
         if "device wifi list" in text:
             current = self.profiles.get(self.active, {}).get("ssid")
             return "".join(
@@ -143,12 +157,66 @@ def test_forgets_only_networks_not_in_use(nmcli):
     assert list(nmcli.profiles) == ["u-home"]
 
 
+def link():
+    return asyncio.run(DeviceControl().link())
+
+
+def test_a_connection_is_dead_only_if_the_router_is_silent(nmcli):
+    assert link() is Link.FINE
+    nmcli.ping = False
+    assert link() is Link.FINE  # A router that ignores pings.
+    for state in ("FAILED", "INCOMPLETE"):
+        nmcli.neighbor = state
+        assert link() is Link.DEAD
+    nmcli.routes.append({"dev": "eth0", "gateway": "10.0.0.1", "metric": 100})
+    assert link() is Link.FINE  # The cable is used.
+
+
+@pytest.mark.parametrize(("state", "expected"), [
+    ("disconnected", Link.LOST), ("connecting (getting IP configuration)", Link.BUSY),
+    ("unavailable", Link.FINE), ("connected", Link.FINE),
+])
+def test_link_without_a_route(nmcli, state, expected):
+    nmcli.routes, nmcli.devices = [], f"wlan0:wifi:{state}\n"
+    assert link() is expected
+
+
+def test_leaves_the_link_alone_while_someone_changes_it(nmcli):
+    async def check():
+        control = DeviceControl()
+        async with control._changing:
+            return await control.link()
+
+    nmcli.ping, nmcli.neighbor = False, "FAILED"
+    assert asyncio.run(check()) is Link.BUSY
+
+
+def test_reconnects_to_the_current_network(nmcli):
+    nmcli.profiles["u-new"] = {"ssid": "new", "auto": "yes"}
+    asyncio.run(DeviceControl().reconnect())
+    assert nmcli.ups == ["u-home"]
+
+
+def test_reconnects_to_the_strongest_saved_network_that_works(nmcli):
+    nmcli.active = None
+    nmcli.profiles = {
+        "u-new": {"ssid": "new", "auto": "yes"}, "u-open": {"ssid": "open", "auto": "no"},
+        "u-home": {"ssid": "home", "auto": "yes"}, "u-away": {"ssid": "away", "auto": "yes"},
+    }
+    nmcli.broken = {"home"}
+    asyncio.run(DeviceControl().reconnect())
+    assert nmcli.ups == ["u-home", "u-new"]
+    nmcli.active, nmcli.broken = None, {"home", "new"}
+    with pytest.raises(DeviceError, match="비밀번호"):
+        asyncio.run(DeviceControl().reconnect())
+
+
 def test_only_the_device_itself_may_use_the_api(board):
     paired = board.phone()
     for client in (paired, board.remote()):
         assert client.get("/api/device/status").status_code == 403
         assert client.get("/api/device/networks").status_code == 403
-        for action in ("connect", "forget", "restart", "reboot", "poweroff"):
+        for action in ("connect", "forget", "refresh", "restart", "reboot", "poweroff"):
             assert client.post(f"/api/device/{action}", json={"ssid": "home"}).status_code == 403
     foreign = board.display.post("/api/device/reboot", headers={"Origin": "http://evil.example"})
     assert foreign.status_code == 403

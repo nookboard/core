@@ -23,10 +23,14 @@ from gi.repository import Gdk, GLib, Gtk  # noqa: E402
 from ..local import Server  # noqa: E402
 from .board import Board  # noqa: E402
 from .painter import draw_notice, draw_page  # noqa: E402
-from .panels import Panels, use_style  # noqa: E402
+from .panels import Panels, request, use_style  # noqa: E402
 from .touch import Touch  # noqa: E402
 
 POLL_SECONDS = 2
+REFRESH_TIMEOUT = 150  # It may have to join the Wi-Fi again first.
+REST = 10  # Between two refreshes, to spare the services the plugins ask.
+NOTICE_SECONDS = 3
+CALM, ALARM = "#2c3740", "#7a2e2e"
 
 
 def fetch(server: Server) -> bytes | None:
@@ -44,6 +48,10 @@ class Display:
         self.touch = Touch()
         self.boot: str | None = None
         self.unpaired = False  # Nobody can change anything yet, so show how to.
+
+        self.notice: tuple[str, str] | None = None  # Text and color.
+        self.refreshing = False
+        self.rested = 0.0
 
         self.area = Gtk.DrawingArea()
         self.area.set_draw_func(self.draw)
@@ -104,11 +112,36 @@ class Display:
     def release(self, drag: Gtk.GestureDrag, dx: float, dy: float) -> None:
         self.move(drag, dx, dy)
         _, x, y = drag.get_start_point()
-        corner = self.touch.release(x + dx, y + dy, time.monotonic())
-        if corner == "left":
+        gesture = self.touch.release(x + dx, y + dy, time.monotonic())
+        if gesture == "pull":
+            self.fetch_again()
+        elif gesture == "left":
             self.panels.open_settings()
-        elif corner == "right":
+        elif gesture == "right":
             self.panels.open_pairing()
+
+    def fetch_again(self) -> None:
+        """Have the plugins get new data, not just draw what is here again."""
+        if self.refreshing or time.monotonic() < self.rested:
+            return
+        self.refreshing = True
+        self.say("새로고침하는 중", CALM)
+
+        def work() -> None:
+            _, problem = request(self.server, "device/refresh", {}, timeout=REFRESH_TIMEOUT)
+            GLib.idle_add(self.fetched, problem)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def fetched(self, problem: str | None) -> None:
+        self.refreshing, self.rested = False, time.monotonic() + REST
+        if problem:
+            self.say(problem, ALARM)
+        GLib.timeout_add_seconds(NOTICE_SECONDS, self.say, None)
+
+    def say(self, text: str | None, color: str = CALM) -> None:
+        self.notice = (text, color) if text else None
+        self.area.queue_draw()
 
     def turn(self, step: int) -> None:
         if step:
@@ -119,6 +152,8 @@ class Display:
         draw_page(ctx, self.board.items, width, height, datetime.now())
         if self.board.offline:
             draw_notice(ctx, "서버 연결 끊김", width, height)
+        elif self.notice:
+            draw_notice(ctx, self.notice[0], width, height, self.notice[1])
 
 
 def run(server: Server) -> None:

@@ -345,9 +345,9 @@ def draw_page(ctx: cairo.Context, items: list[dict[str, Any]], width: int, heigh
         ctx.paint_with_alpha(STALE_OPACITY if item.get("stale") else 1)
 
 
-def draw_notice(ctx: cairo.Context, text: str, width: int, height: int) -> None:
+def draw_notice(ctx: cairo.Context, text: str, width: int, height: int, color: str = "#7a2e2e") -> None:
     """A band along the bottom of the screen."""
     painter = Painter(ctx, width, height, datetime.now())
-    band = _message(text, "fg") | {"bg": "#7a2e2e"}
+    band = _message(text, "fg") | {"bg": color}
     tall = painter.size(band, width)[1]
     painter.place(band, 0, height - tall, width, tall)
