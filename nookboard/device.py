@@ -1,0 +1,217 @@
+"""The device itself: its Wi-Fi, controlled through NetworkManager's nmcli, and rebooting."""
+
+import asyncio
+import os
+import re
+
+from pydantic import BaseModel
+
+TIMEOUT = 10
+SCAN_TIMEOUT = 25
+CONNECT_WAIT = 40
+
+
+class DeviceError(Exception):
+    pass
+
+
+class Network(BaseModel):
+    ssid: str
+    signal: int
+    secured: bool
+    supported: bool
+    saved: bool
+    active: bool
+
+
+class _Found(BaseModel):
+    signal: int
+    active: bool
+    security: set[str]
+
+    @property
+    def key_mgmt(self) -> str | None:
+        """The NetworkManager key type, "" for an open network or None if a password is not enough."""
+        if not self.security:
+            return ""
+        if "802.1X" in self.security:
+            return None
+        if self.security & {"WPA1", "WPA2"}:
+            return "wpa-psk"
+        return "sae" if "WPA3" in self.security else None
+
+
+async def run(command: str, *args: str, timeout: float = TIMEOUT) -> str:
+    # Messages are matched below, so keep them in English.
+    env = os.environ | {"LC_ALL": "C.UTF-8"}
+    try:
+        process = await asyncio.create_subprocess_exec(
+            command, *args, env=env, stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+        )
+    except OSError:
+        raise DeviceError(f"{command}를 실행할 수 없습니다") from None
+    try:
+        out, err = await asyncio.wait_for(process.communicate(), timeout)
+    except TimeoutError:
+        process.kill()
+        await process.wait()
+        raise DeviceError("기기가 응답하지 않습니다") from None
+    if process.returncode:
+        raise DeviceError(err.decode(errors="replace").strip() or f"{command} 실행에 실패했습니다")
+    return out.decode(errors="replace")
+
+
+def rows(text: str) -> list[list[str]]:
+    """Split nmcli's terse output, which escapes colons and backslashes inside a value."""
+    return [
+        [re.sub(r"\\(.)", r"\1", field) for field in re.findall(r"(?:^|:)((?:\\.|[^:\\])*)", line)]
+        for line in text.splitlines() if line
+    ]
+
+
+def explain(error: str) -> str:
+    if "Secrets were required" in error:
+        return "비밀번호가 맞지 않습니다"
+    if "could not be found" in error:
+        return "네트워크를 찾을 수 없습니다"
+    if "IP configuration could not be reserved" in error:
+        return "공유기에서 IP 주소를 받지 못했습니다"
+    return "연결하지 못했습니다"
+
+
+def valid_password(password: str) -> bool:
+    return bool(re.fullmatch(r"[ -~]{8,63}|[0-9a-fA-F]{64}", password))
+
+
+class DeviceControl:
+    def __init__(self) -> None:
+        self._changing = asyncio.Lock()
+
+    async def _scan(self, rescan: bool) -> dict[str, _Found]:
+        """Networks in range by name. Access points sharing a name count as one."""
+        out = await run(
+            "nmcli", "-t", "-f", "IN-USE,SIGNAL,SECURITY,SSID", "device", "wifi", "list",
+            "--rescan", "yes" if rescan else "no", timeout=SCAN_TIMEOUT,
+        )
+        found: dict[str, _Found] = {}
+        for in_use, signal, security, ssid in rows(out):
+            if not ssid:
+                continue
+            kinds = set(security.split()) - {"--"}
+            network = found.setdefault(ssid, _Found(signal=0, active=False, security=kinds))
+            network.signal = max(network.signal, int(signal))
+            network.active |= in_use == "*"
+        return found
+
+    async def _saved(self) -> dict[str, list[str]]:
+        """UUIDs of the saved profiles, by network name."""
+        saved: dict[str, list[str]] = {}
+        for uuid, kind in rows(await run("nmcli", "-t", "-f", "UUID,TYPE", "connection", "show")):
+            if kind == "802-11-wireless":
+                # Showing one profile prints "field:value", and only -e no is sure to leave the value alone.
+                profile = await run(
+                    "nmcli", "-t", "-e", "no", "-f", "802-11-wireless.ssid", "connection", "show", "uuid", uuid
+                )
+                ssid = profile.removesuffix("\n").partition(":")[2]
+                saved.setdefault(ssid, []).append(uuid)
+        return saved
+
+    async def _active(self) -> str | None:
+        out = await run("nmcli", "-t", "-f", "UUID,TYPE", "connection", "show", "--active")
+        return next((uuid for uuid, kind in rows(out) if kind == "802-11-wireless"), None)
+
+    async def networks(self, rescan: bool = False) -> list[Network]:
+        found, saved = await self._scan(rescan), await self._saved()
+        networks = [
+            Network(
+                ssid=ssid, signal=f.signal, secured=bool(f.security), supported=f.key_mgmt is not None,
+                saved=ssid in saved, active=f.active,
+            )
+            for ssid, f in found.items()
+        ]
+        return sorted(networks, key=lambda n: (not n.active, not n.saved, -n.signal))
+
+    async def _up(self, uuid: str) -> None:
+        await run("nmcli", "--wait", str(CONNECT_WAIT), "connection", "up", "uuid", uuid, timeout=CONNECT_WAIT + 5)
+
+    async def _add(self, ssid: str, key_mgmt: str, password: str) -> str:
+        # It must not connect by itself until it has worked once. If the power goes out before that,
+        # the device comes back on the previous network.
+        args = ["type", "wifi", "con-name", ssid, "ifname", "*", "ssid", ssid, "connection.autoconnect", "no"]
+        if key_mgmt:
+            args += ["wifi-sec.key-mgmt", key_mgmt, "wifi-sec.psk", password]
+        try:
+            out = await run("nmcli", "connection", "add", *args)
+        except DeviceError:
+            raise DeviceError("네트워크를 저장하지 못했습니다") from None
+        return re.findall(r"\(([0-9a-f-]{36})\)", out)[-1]
+
+    async def connect(self, ssid: str, password: str | None = None) -> None:
+        """Join a network, or go back to the previous one if that fails."""
+        async with self._changing:
+            network = (await self._scan(False)).get(ssid)
+            if network is None:
+                raise DeviceError("네트워크를 찾을 수 없습니다")
+            if network.active and password is None:
+                return
+            if network.key_mgmt is None:
+                raise DeviceError("이 보안 방식은 지원하지 않습니다")
+            old = (await self._saved()).get(ssid, [])
+            previous = await self._active()
+            created = password is not None or not old
+            if created:
+                if network.key_mgmt and not valid_password(password or ""):
+                    raise DeviceError("비밀번호는 영문, 숫자, 기호로 8자 이상이어야 합니다")
+                uuid = await self._add(ssid, network.key_mgmt, password or "")
+            else:
+                uuid = old[0]
+            try:
+                await self._up(uuid)
+                if created:
+                    await run("nmcli", "connection", "modify", "uuid", uuid, "connection.autoconnect", "yes")
+            except DeviceError as exc:
+                message = explain(str(exc))
+                if created:
+                    await self._delete(uuid)
+                if previous:
+                    try:
+                        await self._up(previous)
+                    except DeviceError:
+                        message += ". 이전 네트워크로도 돌아가지 못했습니다"
+                raise DeviceError(message) from None
+            if created:
+                for replaced in old:
+                    await self._delete(replaced)
+
+    async def _delete(self, uuid: str) -> None:
+        try:
+            await run("nmcli", "connection", "delete", "uuid", uuid)
+        except DeviceError:
+            pass  # A leftover profile does no harm.
+
+    async def forget(self, ssid: str) -> None:
+        async with self._changing:
+            uuids = (await self._saved()).get(ssid, [])
+            if await self._active() in uuids:
+                raise DeviceError("사용 중인 네트워크는 삭제할 수 없습니다")
+            for uuid in uuids:
+                try:
+                    await run("nmcli", "connection", "delete", "uuid", uuid)
+                except DeviceError:
+                    raise DeviceError("네트워크를 삭제하지 못했습니다") from None
+
+    async def reboot(self) -> None:
+        try:
+            await run("systemctl", "reboot")
+        except DeviceError:
+            raise DeviceError("기기를 재부팅하지 못했습니다") from None
+
+
+async def reachable(host: str, port: int = 443) -> bool:
+    try:
+        _, writer = await asyncio.wait_for(asyncio.open_connection(host, port), 4)
+    except (OSError, TimeoutError):
+        return False
+    writer.close()
+    return True

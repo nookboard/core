@@ -76,3 +76,69 @@ button {
   background: #7a2e2e;
   font-size: .8rem;
 }
+/* Sizes fit a 480x320 screen: a 56px header and four 52px rows. */
+#settings {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--nb-bg);
+}
+#settings button { min-width: 48px; padding: 0 .75rem; }
+#settings button:disabled { opacity: .35; }
+#settings button:active { background: #2c3740; }
+#settings header { display: flex; flex: none; align-items: center; gap: .4rem; height: 56px; padding: 0 .4rem; }
+#settings h1 {
+  flex: 1;
+  min-width: 0;
+  margin: 0 .3rem;
+  overflow: hidden;
+  font-size: 1.15rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#settings dl { display: grid; grid-template-columns: auto 1fr; gap: .35rem 1rem; margin: .6rem 1rem; }
+#settings dt { color: var(--nb-muted); }
+#settings dd { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#settings .note { margin: 1rem; }
+#settings .actions { display: flex; flex-wrap: wrap; gap: .6rem; padding: .4rem 1rem; }
+#settings .actions button { flex: 1; min-height: 56px; white-space: nowrap; }
+.networks button {
+  display: flex;
+  align-items: center;
+  gap: .75rem;
+  width: 100%;
+  height: 52px;
+  border-width: 1px 0 0;
+  border-color: #2c3740;
+  border-radius: 0;
+  text-align: left;
+}
+.ssid { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.networks small { color: var(--nb-muted); }
+.bars { display: flex; align-items: flex-end; gap: 2px; height: 18px; }
+.bars i { width: 4px; height: 25%; background: #3a464f; }
+.bars i:nth-child(2) { height: 50%; }
+.bars i:nth-child(3) { height: 75%; }
+.bars i:nth-child(4) { height: 100%; }
+.bars .on { background: var(--nb-fg); }
+.password { display: flex; gap: .4rem; padding: 0 .4rem; }
+.password input {
+  flex: 1;
+  min-width: 0;
+  height: 44px;
+  padding: 0 .75rem;
+  border: 1px solid var(--nb-muted);
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+#settings .password button { min-height: 44px; }
+#settings .error { height: 1.4rem; margin: 0 .8rem; overflow: hidden; color: #ff9d9d; font-size: .85rem; line-height: 1.4rem; }
+.keyboard { display: flex; flex: 1; flex-direction: column; gap: 3px; max-height: 320px; margin-top: auto; padding: 0 3px 3px; }
+.keys { display: flex; flex: 1; gap: 3px; justify-content: center; }
+#settings .keys button { flex: 1 1 0; min-width: 0; max-width: 10%; min-height: 0; padding: 0; border: 0; background: #232c33; font-size: 1.15rem; }
+#settings .keys button:active { background: #4a5963; }
+#settings .keys .wide { flex-grow: 1.5; max-width: 15%; font-size: 1rem; }
+#settings .keys .space { max-width: none; font-size: .9rem; }
