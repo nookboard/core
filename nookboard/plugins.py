@@ -12,7 +12,7 @@ from .fonts import FONTS
 
 log = logging.getLogger(__name__)
 
-# Also used in URLs and custom element names.
+# Also used in URLs and folder names.
 Id = Field(pattern=r"^[a-z][a-z0-9-]*$")
 
 
@@ -53,19 +53,6 @@ class Configurable(BaseModel):
         return [f"{'.'.join(map(str, error.path))} {error.message}" for error in found]
 
 
-class Widget(Configurable):
-    id: str = Id
-    name: str
-    module: str = Field(pattern=r"^[A-Za-z0-9_-]+\.js$")
-
-
-class BackendInfo(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    module: str = Field(pattern=r"^[A-Za-z0-9_-]+\.py$")
-    network: bool = False
-
-
 class SecretInfo(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -74,14 +61,36 @@ class SecretInfo(BaseModel):
     required: bool = False
 
 
+class WidgetInfo(Configurable):
+    id: str = Id
+    name: str
+
+
+class Permissions(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    network: bool = False
+    system: bool = False  # May read /sys.
+
+
+class BackendInfo(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    runtime: Literal["python"]
+    entry: str = Field(pattern=r"^[A-Za-z0-9_-]+\.py$")
+
+
 class Manifest(Configurable):
-    api: Literal[0]
+    """See docs/plugin-api.md."""
+
+    api: Literal[1]
     id: str = Id
     name: str
     version: str
     description: str = ""
-    widgets: list[Widget] = Field(min_length=1)
-    backend: BackendInfo | None = None
+    backend: BackendInfo
+    permissions: Permissions = Permissions()
+    widgets: list[WidgetInfo] = Field(min_length=1)
     secrets: dict[Annotated[str, Field(pattern=r"^[A-Za-z][A-Za-z0-9_-]*$")], SecretInfo] = {}
 
     @model_validator(mode="after")
@@ -91,15 +100,10 @@ class Manifest(Configurable):
             raise ValueError("widget ids must be unique")
         return self
 
-    @model_validator(mode="after")
-    def secrets_need_backend(self):
-        if self.secrets and not self.backend:
-            raise ValueError("only a backend can use secrets")
-        return self
-
-    def files(self) -> list[str]:
-        """The files that must exist for this plugin to work."""
-        return [f"ui/{w.module}" for w in self.widgets] + ([f"backend/{self.backend.module}"] if self.backend else [])
+    @property
+    def entry(self) -> str:
+        """The one file that must exist for this plugin to work."""
+        return f"backend/{self.backend.entry}"
 
 
 @dataclass
@@ -114,7 +118,7 @@ class Registry:
     plugins: dict[str, Plugin] = field(default_factory=dict)
     errors: dict[str, str] = field(default_factory=dict)
 
-    def widget(self, plugin_id: str, widget_id: str) -> Widget | None:
+    def widget(self, plugin_id: str, widget_id: str) -> WidgetInfo | None:
         plugin = self.plugins.get(plugin_id)
         widgets = plugin.manifest.widgets if plugin else []
         return next((w for w in widgets if w.id == widget_id), None)
@@ -122,9 +126,8 @@ class Registry:
 
 def load(folder: Path) -> Manifest:
     manifest = Manifest.model_validate_json((folder / "manifest.json").read_bytes())
-    for file in manifest.files():
-        if not (folder / file).is_file():
-            raise ValueError(f"missing {file}")
+    if not (folder / manifest.entry).is_file():
+        raise ValueError(f"missing {manifest.entry}")
     return manifest
 
 

@@ -17,16 +17,18 @@ pytestmark = pytest.mark.skipif(not shutil.which("bwrap"), reason="needs bubblew
 SAY = """
 import json, os, sys
 start = json.loads(sys.stdin.readline())
+def show(index, view):
+    print(json.dumps({"type": "view", "widget": index, "view": view}))
+def text(value):
+    return {"type": "text", "value": value, "size": 5}
 def say(**state):
-    print(json.dumps({"type": "state", "state": state}))
+    show(0, text(json.dumps(state)))
 """
 ECHO = SAY + "say(start=start)\nsys.stdin.read()\n"
 
 
 def add_backend(root, name, code, network=False, **overrides):
-    add_plugin(root, name, backend={"module": "main.py", "network": network}, **overrides)
-    (root / name / "backend").mkdir()
-    (root / name / "backend" / "main.py").write_text(code)
+    add_plugin(root, name, code, permissions={"network": network}, **overrides)
 
 
 def processes(folder):
@@ -57,6 +59,7 @@ class Live:
 
     def __init__(self, board, monkeypatch):
         self.board = board
+        shutil.rmtree(board.plugins / "demo")  # Only the plugins of the test itself should run.
         self.made = []
         original = backends.Backends
 
@@ -80,9 +83,13 @@ class Live:
     def backend(self, name="live"):
         return self.made[-1].get(name)
 
+    def state(self, name="live"):
+        """What the backend said last."""
+        view = self.backend(name).views.get(0)
+        return view and json.loads(view["value"])
+
     def running(self, name="live"):
-        backend = self.backend(name)
-        return until(lambda: backend.status == "running" and backend.state)
+        return until(lambda: self.backend(name).status == "running" and self.state(name))
 
     def admin(self):
         return self.phone.get("/api/admin/state").json()
@@ -116,38 +123,6 @@ def test_backend_gets_settings_and_reports_state(live):
     assert live.count() == 0
 
 
-def test_display_and_preview_follow_the_state(live):
-    code = SAY + """
-import time
-say(n=1)
-time.sleep(0.5)
-say(n=2)
-sys.stdin.read()
-"""
-    add_backend(live.board.plugins, "live", code)
-    with live:
-        def view():
-            return live.board.display.get("/api/display/state").json()["backends"]["live"]
-
-        first = until(lambda: view()["state"] == {"n": 1} and view())
-        assert first["status"] == "running" and first["error"] is None and 0 <= first["age"] < 5
-        second = until(lambda: view()["state"] == {"n": 2} and view())
-        assert second["version"] > first["version"]
-        assert view()["version"] == second["version"]
-        assert "demo" not in live.board.display.get("/api/display/state").json()["backends"]
-
-        path = live.admin()["preview"].replace("/display", "/backends")
-        preview = live.phone.get(path)
-        assert preview.json()["live"]["state"] == {"n": 2}
-        assert preview.headers["access-control-allow-origin"] == "*"
-
-        live.save(disabled=["live"])
-        assert view()["status"] == "stopped" and view()["state"] is None
-        stopped = view()["version"]
-        live.save(loop=False)
-        assert view()["version"] == stopped
-
-
 def test_admin_sees_status_but_not_the_data(live):
     add_backend(live.board.plugins, "live", ECHO)
     with live:
@@ -178,33 +153,29 @@ def test_only_changes_it_can_see_restart_it(live):
         live.running()
         before = processes(live.board.path)
         live.save(loop=False)
-        live.phone.post("/api/admin/reload")
         assert processes(live.board.path) == before
         for size in (5, 6, 7):  # Faster than a process can be replaced.
             live.save(pages=[[{"plugin": "live", "widget": "main", "settings": {"size": size}}]])
-        until(lambda: live.backend().state["start"]["widgets"][0]["settings"] == {"size": 7})
+        until(lambda: live.running()["start"]["widgets"][0]["settings"] == {"size": 7})
         until(lambda: live.count() == 1)
         assert processes(live.board.path) != before
 
 
 def test_installing_updating_and_removing(live, tmp_path):
-    info = {"backend": {"module": "main.py"}}
-
     def upload(version):
         code = SAY + f"say(code={version})\nsys.stdin.read()\n"
         return live.phone.post("/api/admin/plugins", content=pack(
-            tmp_path, "live", extra=[("backend/main.py", code)], **info))
+            tmp_path, "live", code=code))
 
     with live:
-        # The packed folder has no backend file until it is in the archive.
         assert upload(1).status_code == 200
         assert live.running() == {"code": 1}
         assert upload(2).status_code == 200
-        until(lambda: live.backend().state == {"code": 2})
+        until(lambda: live.state() == {"code": 2})
         until(lambda: live.count() == 1)
         live.phone.delete("/api/admin/plugins/live")
         until(lambda: live.count() == 0)
-        missing = live.phone.post("/api/admin/plugins", content=pack(tmp_path, "live", **info))
+        missing = live.phone.post("/api/admin/plugins", content=pack(tmp_path, "live", code=None))
         assert missing.status_code == 422 and "backend/main.py" in missing.text
 
 
@@ -239,10 +210,10 @@ def test_strange_output_is_survived(live, caplog):
     code = SAY + r"""
 print("debugging")
 print("[" * 50000)
-print('{"type": "state", "state": {"x": NaN}}')
-print('{"type": "state", "state": {"x": 1e999}}')
-print('{"type": "state", "state": {"x": "\\ud800"}}')
-print('{"type": "state", "state": []}')
+print('{"type": "view", "widget": 0, "view": {"type": "text", "value": "x", "size": NaN}}')
+print('{"type": "view", "widget": 0, "view": {"type": "text", "value": "x", "size": 1e999}}')
+print('{"type": "view", "widget": 0, "view": {"type": "text", "value": "\\ud800", "size": 5}}')
+print('{"type": "state", "state": {}}')
 print("to stderr", file=sys.stderr)
 print("x" * 100_000, file=sys.stderr)
 say(ok=True)
@@ -255,12 +226,12 @@ sys.stdin.read()
         assert "debugging" in caplog.text
 
 
-def test_error_keeps_the_last_state(live):
+def test_error_keeps_the_last_view(live):
     code = SAY + 'say(n=1)\nprint(json.dumps({"type": "error", "message": "bad token"}))\nsys.stdin.read()\n'
     add_backend(live.board.plugins, "live", code)
     with live:
         until(lambda: live.backend().error == "bad token")
-        assert live.backend().status == "error" and live.backend().state == {"n": 1}
+        assert live.backend().status == "error" and live.state() == {"n": 1}
 
 
 def test_endless_line_ends_the_process(live):
@@ -280,7 +251,8 @@ def test_stubborn_backend_is_killed_and_never_doubled(live, monkeypatch):
         def replaced():
             nonlocal most
             most = max(most, live.count())
-            return live.backend().state["start"]["widgets"][0]["settings"] == {"size": 9}
+            state = live.state()
+            return state and state["start"]["widgets"][0]["settings"] == {"size": 9}
 
         until(replaced)
         assert most == 1
@@ -325,7 +297,7 @@ def test_sandbox(live, monkeypatch, network):
         with live:
             assert live.running() == {
                 "home": False, "config": False, "run": False, "processes": 2, "app": False, "tmp": True,
-                "secret": False, "connects": network, "temperature": True,
+                "secret": False, "connects": network, "temperature": False,
             }
 
 
@@ -336,16 +308,9 @@ def test_missing_bubblewrap_is_explained(live, monkeypatch):
         until(lambda: "bubblewrap" in (live.backend().error or ""))
 
 
-def test_backend_files_are_not_served(live):
-    add_backend(live.board.plugins, "live", ECHO)
-    live.board.start()
-    for path in ("backend/main.py", "../backend/main.py", "%2e%2e/backend/main.py"):
-        assert live.board.display.get(f"/plugins/live/{path}").status_code == 404
-
-
 def test_nothing_is_left_when_the_core_is_killed(tmp_path):
     (tmp_path / "main.py").write_text("import time; print(1); time.sleep(60)")
-    launch = backends.Launch(tmp_path, "main.py", False, "{}", 0)
+    launch = backends.Launch(tmp_path, "main.py", False, True, "{}", 0, views=1)
     script = f"import subprocess, time; subprocess.Popen({backends.sandbox(launch)!r}); time.sleep(60)"
     core = subprocess.Popen(["python3", "-c", script], stdout=subprocess.PIPE)
     core.stdout.readline()

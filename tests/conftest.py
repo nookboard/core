@@ -3,21 +3,26 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 
-from nookboard.app import create_app
+from nookboard.app import create_app, wanted_backends
+from nookboard.config import ConfigStore
 from nookboard.device import DeviceError
+from nookboard.plugins import discover
 from nookboard.screen import Screen, ScreenError, ScreenInfo
+from nookboard.vault import Vault
 
 LAN_URL = "http://192.168.0.2:8080"
 SETTINGS = {"type": "object", "properties": {"size": {"type": "integer", "default": 3, "minimum": 1}}}
 
 
-def add_plugin(root, name, **overrides):
+def add_plugin(root, name, code="", **overrides):
+    """Write a plugin folder. Without code, it has no backend file."""
     folder = root / name
-    (folder / "ui").mkdir(parents=True)
-    (folder / "ui" / "main.js").write_text("export default class extends HTMLElement {}")
+    (folder / "backend").mkdir(parents=True)
+    if code is not None:
+        (folder / "backend" / "main.py").write_text(code)
     manifest = {
-        "api": 0, "id": name, "name": name, "version": "0.1.0",
-        "widgets": [{"id": "main", "name": "Main", "module": "main.js", "settings": SETTINGS}],
+        "api": 1, "id": name, "name": name, "version": "0.1.0", "backend": {"runtime": "python", "entry": "main.py"},
+        "widgets": [{"id": "main", "name": "Main", "settings": SETTINGS}],
     } | overrides
     (folder / "manifest.json").write_text(json.dumps(manifest))
 
@@ -92,6 +97,16 @@ class Board:
 
     def pages(self):
         return self.display.get("/api/display/state").json()["pages"]
+
+    def started(self, plugin="demo"):
+        """What this plugin's backend is told with the saved settings."""
+        registry = discover(*(root for root in (self.plugins, self.installed) if root))
+        vault = Vault(self.path / "secrets.json")
+        return json.loads(wanted_backends(ConfigStore(self.config).config, registry, vault)[plugin].start)
+
+    def size(self):
+        """The setting of the demo widget, as its backend gets it."""
+        return self.started()["widgets"][0]["settings"]["size"]
 
 
 @pytest.fixture

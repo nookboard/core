@@ -1,0 +1,127 @@
+"""The full-screen window on the Pi's own display."""
+
+import os
+import threading
+import time
+import urllib.request
+from datetime import datetime
+
+# A small screen needs no graphics chip, and going without one saves its drivers' memory.
+os.environ.setdefault("GSK_RENDERER", "cairo")
+# Small SPI screens report nonsense such as 0.007 Hz, and GTK would wait that long before drawing again.
+# The board draws about once a second, so it does not need to follow the screen's pace at all.
+os.environ.setdefault("GDK_DEBUG", "no-vsync")
+# The panels have a keyboard of their own, so the desktop's must not open as well.
+os.environ.setdefault("GTK_A11Y", "none")  # A small desktop has no service for it, and GTK would warn.
+os.environ.setdefault("GTK_IM_MODULE", "gtk-im-context-simple")
+
+import gi  # noqa: E402
+
+gi.require_version("Gdk", "4.0")
+gi.require_version("Gtk", "4.0")
+from gi.repository import Gdk, GLib, Gtk  # noqa: E402
+
+from .board import Board  # noqa: E402
+from .painter import draw_notice, draw_page  # noqa: E402
+from .panels import Panels, use_style  # noqa: E402
+from .touch import Touch  # noqa: E402
+
+POLL_SECONDS = 2
+
+
+def fetch(url: str) -> bytes | None:
+    try:
+        with urllib.request.urlopen(url, timeout=5) as response:
+            return response.read()
+    except OSError:
+        return None
+
+
+class Display:
+    def __init__(self, app: Gtk.Application, url: str):
+        self.board = Board()
+        self.url = f"{url}/api/display/state"
+        self.touch = Touch()
+        self.boot: str | None = None
+        self.unpaired = False  # Nobody can change anything yet, so show how to.
+
+        self.area = Gtk.DrawingArea()
+        self.area.set_draw_func(self.draw)
+        drag = Gtk.GestureDrag()
+        drag.connect("drag-begin", self.press)
+        drag.connect("drag-update", self.move)
+        drag.connect("drag-end", self.release)
+        self.area.add_controller(drag)
+
+        window = Gtk.ApplicationWindow(application=app, title="Nookboard")
+        Gtk.Settings.get_default().set_property("gtk-enable-animations", False)
+        use_style()
+        self.panels = Panels(url, self.area.queue_draw)
+        layers = Gtk.Overlay(child=self.area)
+        layers.add_overlay(self.panels)
+        window.set_child(layers)
+        window.set_cursor(Gdk.Cursor.new_from_name("none"))
+        window.fullscreen()
+        window.present()
+
+        threading.Thread(target=self.poll, daemon=True).start()
+        self.tick()
+
+    def poll(self) -> None:
+        while True:
+            GLib.idle_add(self.receive, fetch(self.url))
+            time.sleep(POLL_SECONDS)
+
+    def receive(self, raw: bytes | None) -> None:
+        self.board.receive(raw)
+        if raw is not None:
+            if self.boot != self.board.boot:
+                self.boot, self.unpaired = self.board.boot, not self.board.paired
+            self.panels.follow(self.board.boot, self.board.pairing)
+        self.refresh()
+
+    def tick(self) -> None:
+        """Wake up just after every full second."""
+        self.refresh()
+        GLib.timeout_add(1002 - int(time.time() * 1000) % 1000, self.tick)
+
+    def refresh(self) -> None:
+        if self.panels.get_visible():
+            return  # Closing it draws the board again.
+        if self.unpaired and self.area.get_width():
+            self.unpaired = False
+            self.panels.open_pairing()
+        elif self.board.outdated(datetime.now()):
+            self.area.queue_draw()
+
+    def press(self, _, x: float, y: float) -> None:
+        self.turn(self.touch.press(x, y, self.area.get_width(), time.monotonic()))
+
+    def move(self, drag: Gtk.GestureDrag, dx: float, dy: float) -> None:
+        _, x, y = drag.get_start_point()
+        self.turn(self.touch.move(x + dx, y + dy))
+
+    def release(self, drag: Gtk.GestureDrag, dx: float, dy: float) -> None:
+        self.move(drag, dx, dy)
+        _, x, y = drag.get_start_point()
+        corner = self.touch.release(x + dx, y + dy, time.monotonic())
+        if corner == "left":
+            self.panels.open_settings()
+        elif corner == "right":
+            self.panels.open_pairing()
+
+    def turn(self, step: int) -> None:
+        if step:
+            self.board.turn(step)
+            self.refresh()
+
+    def draw(self, _, ctx, width: int, height: int) -> None:
+        draw_page(ctx, self.board.items, width, height, datetime.now())
+        if self.board.offline:
+            draw_notice(ctx, "서버 연결 끊김", width, height)
+
+
+def run(url: str) -> None:
+    app = Gtk.Application(application_id="org.nookboard.Display")
+    app.connect("activate", lambda app: Display(app, url))
+    app.run()

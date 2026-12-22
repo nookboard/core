@@ -2,7 +2,7 @@ import pytest
 
 from nookboard import access
 
-PRIVATE = ["/display", "/api/display/state", "/api/admin/state", "/api/admin/screen.png", "/plugins/demo/main.js", "/anything"]
+PRIVATE = ["/api/display/state", "/api/admin/state", "/api/admin/screen.png", "/anything"]
 
 
 @pytest.mark.parametrize("path", PRIVATE)
@@ -31,9 +31,9 @@ def test_foreign_host_names_are_refused(board):
 
 def test_cross_origin_writes_are_refused(board):
     phone = board.phone()
-    refused = phone.post("/api/admin/reload", headers={"Origin": "http://192.168.0.7"})
+    refused = phone.post("/api/admin/restart", headers={"Origin": "http://192.168.0.7"})
     assert refused.status_code == 403
-    assert phone.post("/api/admin/reload", headers={"Origin": "http://192.168.0.2:8080"}).status_code == 204
+    assert phone.post("/api/admin/restart", headers={"Origin": "http://192.168.0.2:8080"}).status_code == 204
 
 
 def test_code_works_once(board):
@@ -75,17 +75,3 @@ def test_removed_device_loses_access(board):
     assert first.delete(f"/api/admin/devices/{target['id']}").status_code == 204
     assert second.get("/api/admin/state").status_code == 401
     assert first.get("/api/admin/state").status_code == 200
-
-
-def test_preview_path_opens_only_the_page_and_plugin_files(board):
-    preview = board.phone().get("/api/admin/state").json()["preview"].removesuffix("/display")
-    frame = board.remote()  # A sandboxed frame has no device cookie.
-    page = frame.get(f"{preview}/display")
-    assert page.status_code == 200
-    assert "sandbox allow-scripts;" in page.headers["Content-Security-Policy"]
-    script = frame.get(f"{preview}/plugins/demo/main.js")
-    assert script.status_code == 200
-    assert script.headers["Access-Control-Allow-Origin"] == "*"
-    assert frame.get(f"{preview}/api/admin/state").status_code == 404
-    assert frame.get("/preview/wrong/display").status_code == 401
-    assert "Access-Control-Allow-Origin" not in board.display.get("/api/display/state").headers

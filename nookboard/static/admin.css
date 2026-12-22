@@ -63,13 +63,6 @@ input[type="checkbox"] { flex: none; width: 24px; min-height: 24px; accent-color
 }
 #preview select { width: auto; }
 #preview-stage { position: relative; margin: .5rem auto 0; }
-#preview-frame {
-  position: absolute;
-  inset: 0 auto auto 0;
-  border: 0;
-  outline: 1px solid var(--line);
-  transform-origin: 0 0;
-}
 #preview-screen { display: block; width: 100%; height: 100%; outline: 1px solid var(--line); }
 #preview-live[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
 .page { margin-bottom: 1rem; padding: 1rem; border-radius: 12px; background: var(--panel); }

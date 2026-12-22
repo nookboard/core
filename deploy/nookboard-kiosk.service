@@ -3,11 +3,7 @@ Description=Nookboard on the local screen
 After=nookboard.service
 
 [Service]
-# Chromium does not retry a page that failed to load, so wait for the server first.
-ExecStartPre=/usr/bin/curl --silent --fail --output /dev/null --retry 90 --retry-delay 1 --retry-connrefused http://127.0.0.1:8080/display
-TimeoutStartSec=120
-# The profile lives in RAM (%t): nothing in it is worth SD card writes.
-# Plain --kiosk keeps a 500px minimum width, too wide for a 480px screen; --app does not.
-ExecStart=/usr/bin/chromium --kiosk --ozone-platform=wayland --user-data-dir=%t/nookboard-chromium --disk-cache-size=1 --password-store=basic --no-first-run --noerrdialogs --disable-session-crashed-bubble --app=http://127.0.0.1:8080/display
+# It keeps asking until the server answers, so it does not have to wait for it here.
+ExecStart=@CORE@/deploy/native.sh
 Restart=always
 RestartSec=5

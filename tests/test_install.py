@@ -29,12 +29,11 @@ def ids(state):
 @pytest.mark.parametrize("prefix", ["", "extra/", "repo-main/extra/"])
 def test_installed_plugin_works_without_a_restart(board, tmp_path, prefix):
     phone = board.phone()
-    boot = board.display.get("/api/display/state").json()["boot"]
     state = phone.post("/api/admin/plugins", content=pack(tmp_path, prefix=prefix)).json()
     assert ids(state) == ["demo", "extra"]
     assert state["installed"] == ["extra"]
-    assert board.display.get("/plugins/extra/main.js").status_code == 200
-    assert board.display.get("/api/display/state").json()["boot"] != boot
+    assert (board.installed / "extra/backend/main.py").is_file()
+    assert len(board.pages()) == 2
     board.start()
     assert ids(board.phone().get("/api/admin/state").json()) == ["demo", "extra"]
 
@@ -50,6 +49,8 @@ def test_installing_again_updates(board, tmp_path):
 @pytest.mark.parametrize("change", [
     {"name": "demo"},
     {"api": 99},
+    {"api": 0},
+    {"code": None},
     {"extra": [("../escape.js", "")]},
     {"extra": [("other/manifest.json", "{}")]},
 ])

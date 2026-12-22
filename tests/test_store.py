@@ -11,11 +11,12 @@ def publish(board, *plugins, extra=()):
         archive.writestr("plugins-main/README.md", "# Plugins")
         for name, version in plugins:
             manifest = {
-                "api": 0, "id": name, "name": name, "version": version, "description": f"about {name}",
-                "widgets": [{"id": "main", "name": "Main", "module": "main.js", "settings": SETTINGS}],
+                "api": 1, "id": name, "name": name, "version": version, "description": f"about {name}",
+                "backend": {"runtime": "python", "entry": "main.py"},
+                "widgets": [{"id": "main", "name": "Main", "settings": SETTINGS}],
             }
             archive.writestr(f"plugins-main/{name}/manifest.json", json.dumps(manifest))
-            archive.writestr(f"plugins-main/{name}/ui/main.js", f"// {name} {version}")
+            archive.writestr(f"plugins-main/{name}/backend/main.py", f"# {name} {version}")
         for path, text in extra:
             archive.writestr(path, text)
 
@@ -27,18 +28,18 @@ def listed(client, query=""):
 
 
 def test_store_plugin_can_be_installed_updated_and_removed(board):
-    phone = board.phone()
+    phone, installed = board.phone(), board.installed / "clock/backend/main.py"
     publish(board, ("clock", "0.1.0"), ("weather", "1.0.0"))
     assert listed(phone) == {"clock": "0.1.0", "weather": "1.0.0"}
 
     state = phone.post("/api/admin/store/clock").json()
     assert state["installed"] == ["clock"]
-    assert board.display.get("/plugins/clock/main.js").text == "// clock 0.1.0"
+    assert installed.read_text() == "# clock 0.1.0"
 
     publish(board, ("clock", "0.2.0"))
     assert listed(phone, "?refresh=true") == {"clock": "0.2.0"}
     phone.post("/api/admin/store/clock")
-    assert board.display.get("/plugins/clock/main.js").text == "// clock 0.2.0"
+    assert installed.read_text() == "# clock 0.2.0"
 
     assert phone.delete("/api/admin/plugins/clock").json()["installed"] == []
 
@@ -57,6 +58,7 @@ def test_broken_store_plugins_are_left_out(board):
     publish(board, ("clock", "0.1.0"), extra=[
         ("plugins-main/broken/manifest.json", "{oops"),
         ("plugins-main/future/manifest.json", '{"api": 99}'),
+        ("plugins-main/script/manifest.json", '{"api": 0}'),
         ("plugins-main/clock/tests/manifest.json", "{}"),
     ])
     assert listed(board.phone()) == {"clock": "0.1.0"}
@@ -66,7 +68,7 @@ def test_broken_store_plugins_are_left_out(board):
 def test_unknown_and_development_plugins_are_not_installed(board, name):
     publish(board, ("demo", "9.0.0"))
     assert board.phone().post(f"/api/admin/store/{name}").status_code == 422
-    assert board.display.get("/api/display/state").json()["pages"][0][0]["plugin"] == "demo"
+    assert not list(board.installed.glob("*"))
 
 
 def test_unreachable_or_unreadable_store_is_reported(board):
@@ -87,4 +89,4 @@ def test_works_without_a_development_folder(board):
     board.start()
     publish(board, ("clock", "0.1.0"))
     assert board.phone().post("/api/admin/store/clock").status_code == 200
-    assert board.pages()[0][0]["plugin"] == "clock"
+    assert board.started("clock")["widgets"]

@@ -8,6 +8,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from .views import check_view
+
 log = logging.getLogger(__name__)
 
 MAX_LINE = 64 * 2**10
@@ -28,10 +30,12 @@ class Launch:
     """Everything that decides how a backend runs. If any of it changes, the backend is restarted."""
 
     folder: Path
-    module: str
+    entry: str
     network: bool
+    system: bool
     start: str = field(repr=False)  # The first line it receives. Contains secrets, so keep it out of logs.
     loaded: int  # Changes when the plugin is installed again, even with the same version.
+    views: int  # How many widgets it draws.
 
 
 def sandbox(launch: Launch) -> list[str]:
@@ -40,7 +44,9 @@ def sandbox(launch: Launch) -> list[str]:
     if launch.network:
         args += ["--share-net"]
     args += ["--clearenv", "--setenv", "PATH", "/usr/bin", "--setenv", "LANG", "C.UTF-8"]
-    args += ["--ro-bind", "/usr", "/usr", "--ro-bind", "/sys", "/sys", "--proc", "/proc", "--dev", "/dev"]
+    args += ["--ro-bind", "/usr", "/usr", "--proc", "/proc", "--dev", "/dev"]
+    if launch.system:
+        args += ["--ro-bind", "/sys", "/sys"]
     for name in ("bin", "lib", "lib64"):
         args += ["--symlink", f"usr/{name}", f"/{name}"]
     for name in ETC:
@@ -48,7 +54,7 @@ def sandbox(launch: Launch) -> list[str]:
     args += ["--size", str(TMP_SIZE), "--tmpfs", "/tmp"]
     args += ["--ro-bind", str(launch.folder), "/app", "--chdir", "/app"]
     # The system's Python, not the core's environment: backends get the standard library only.
-    return [*args, "/usr/bin/python3", "-E", "-s", "-B", "-u", f"/app/{launch.module}"]
+    return [*args, "/usr/bin/python3", "-E", "-s", "-B", "-u", f"/app/{launch.entry}"]
 
 
 async def _discard(stream: asyncio.StreamReader) -> None:
@@ -75,26 +81,19 @@ class Backend:
         self.id = plugin_id
         self.status = "stopped"
         self.error: str | None = None
-        self.state: dict[str, Any] | None = None
-        self.updated: float | None = None  # time.monotonic() of the last state
-        self.version = 0  # Goes up with every change of the above.
+        self.views: dict[int, dict[str, Any]] = {}  # By the widget's place in the start message.
         self.launch: Launch | None = None
         self.task: asyncio.Task | None = None
         # Held as long as a process exists, so a replacement waits for the old one to end.
         self._alone = asyncio.Lock()
 
-    def view(self) -> dict[str, Any]:
-        """What widgets get. An age instead of a time, as the Pi's clock may jump after it starts."""
-        age = None if self.updated is None else round(time.monotonic() - self.updated, 1)
-        return {"version": self.version, "status": self.status, "error": self.error, "state": self.state, "age": age}
-
     def _change(self, status: str, error: str | None = None) -> None:
         self.status, self.error = status, error
-        self.version += 1
 
     def start(self, launch: Launch) -> asyncio.Task:
         self._cancel()
-        self.launch = launch
+        # The widgets may be others now, so their old views could end up in the wrong places.
+        self.launch, self.views = launch, {}
         self._change("starting")
         self.task = asyncio.create_task(self._keep_running(launch), name=f"backend {self.id}")
         return self.task
@@ -102,10 +101,8 @@ class Backend:
     def stop(self, problem: str | None = None) -> None:
         """Stop for good, or until the problem with its settings is solved."""
         self._cancel()
-        self.launch, self.state, self.updated = None, None, None
-        status = "setup" if problem else "stopped"
-        if (status, problem) != (self.status, self.error):
-            self._change(status, problem)
+        self.launch, self.views = None, {}
+        self._change("setup" if problem else "stopped", problem)
 
     def _cancel(self) -> None:
         # Exactly once per task: a second cancel would interrupt the wait for its process to end.
@@ -141,13 +138,13 @@ class Backend:
         errors = asyncio.create_task(self._log_errors(process.stderr))
         try:
             process.stdin.write(launch.start.encode() + b"\n")
-            problem = await self._listen(process.stdout)
+            problem = await self._listen(process.stdout, launch)
         finally:
             await _stop(process)
             await errors
         return problem or f"백엔드가 종료되었습니다 (코드 {process.returncode})"
 
-    async def _listen(self, stream: asyncio.StreamReader) -> str | None:
+    async def _listen(self, stream: asyncio.StreamReader, launch: Launch) -> str | None:
         while True:
             try:
                 line = await stream.readline()
@@ -155,9 +152,9 @@ class Backend:
                 return f"백엔드가 {MAX_LINE // 2**10}KB보다 긴 메시지를 보냈습니다"
             if not line:
                 return None
-            self._receive(line)
+            self._receive(line, launch)
 
-    def _receive(self, line: bytes) -> None:
+    def _receive(self, line: bytes, launch: Launch) -> None:
         try:
             message = json.loads(line)
             # NaN and broken text parse, but could not be sent on to the display.
@@ -165,13 +162,25 @@ class Backend:
         except (ValueError, RecursionError):
             message = None
         match message:
-            case {"type": "state", "state": dict(state)}:
-                self.state, self.updated = state, time.monotonic()
-                self._change("running")
+            case {"type": "view", "widget": int(index), "view": view}:
+                self._show(index, view, launch)
             case {"type": "error", "message": str(text)}:
                 self._change("error", text)
             case _:
                 self._log(line)
+
+    def _show(self, index: int, view: Any, launch: Launch) -> None:
+        """Keep a view if it is valid. Otherwise the last valid one stays."""
+        if not 0 <= index < launch.views:
+            self._change("error", f"{index}번 위젯은 화면에 없습니다")
+            return
+        try:
+            checked = check_view(view)
+        except ValueError as exc:
+            self._change("error", f"화면 형식이 잘못되었습니다: {exc}")
+        else:
+            self.views[index] = checked
+            self._change("running")
 
     async def _log_errors(self, stream: asyncio.StreamReader) -> None:
         while True:

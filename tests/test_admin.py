@@ -8,19 +8,18 @@ def save(client, size=9, **changes):
     return client.put("/api/admin/config", json=body)
 
 
-def test_saved_settings_reach_the_display_and_survive_restart(board):
-    before = board.display.get("/api/display/state").json()["revision"]
+def test_saved_settings_reach_the_plugin_and_survive_restart(board):
     assert save(board.phone()).status_code == 200
-    assert board.display.get("/api/display/state").json()["revision"] != before
+    assert board.size() == 9
     board.start()
-    assert board.pages()[0][0]["settings"] == {"size": 9}
+    assert board.phone().get("/api/admin/state").json()["pages"][0][0]["settings"] == {"size": 9}
 
 
 def test_invalid_settings_are_not_saved(board):
     response = save(board.phone(), size=0)
     assert response.status_code == 422
     assert "size" in response.json()["detail"]
-    assert board.pages()[0][0]["settings"] == {"size": 3}
+    assert board.size() == 3
 
 
 def test_stale_edit_does_not_overwrite_another_device(board):
@@ -28,7 +27,7 @@ def test_stale_edit_does_not_overwrite_another_device(board):
     old = phone.get("/api/admin/state").json()["revision"]
     save(phone, size=5)
     assert save(phone, size=6, revision=old).status_code == 409
-    assert board.pages()[0][0]["settings"] == {"size": 5}
+    assert board.size() == 5
 
 
 def test_disabled_plugin_is_hidden(board):
@@ -50,7 +49,7 @@ def test_undo_restores_the_previous_config(board):
     save(phone, size=5)
     save(phone, size=6)
     assert phone.post("/api/admin/undo").status_code == 200
-    assert board.pages()[0][0]["settings"] == {"size": 5}
+    assert board.size() == 5
 
 
 def test_unreadable_config_starts_with_defaults_and_is_kept(board):
@@ -58,17 +57,13 @@ def test_unreadable_config_starts_with_defaults_and_is_kept(board):
     board.start()
     phone = board.phone()
     assert phone.get("/api/admin/state").json()["config_error"]
-    assert board.pages()[0][0]["settings"] == {"size": 3}
+    assert board.size() == 3
     assert save(phone).json()["config_error"] is None
     assert (board.path / "config.json.broken").read_text() == "{oops"
 
 
-def test_reload_and_restart(board):
-    phone = board.phone()
-    before = board.display.get("/api/display/state").json()["boot"]
-    phone.post("/api/admin/reload")
-    assert board.display.get("/api/display/state").json()["boot"] != before
-    phone.post("/api/admin/restart")
+def test_restart(board):
+    assert board.phone().post("/api/admin/restart").status_code == 204
     assert board.restarts == 1
 
 
@@ -78,7 +73,8 @@ def test_plugin_settings_reach_every_widget_of_the_plugin(board):
     phone = board.phone()
     item = {"plugin": "zone", "widget": "main"}
     assert save(phone, pages=[[item], [item]], plugin_settings={"zone": {"size": 7}}).status_code == 200
-    assert [page[0]["plugin_settings"] for page in board.pages()] == [{"size": 7}, {"size": 7}]
+    start = board.started("zone")
+    assert start["settings"] == {"size": 7} and len(start["widgets"]) == 2
     assert save(phone, plugin_settings={"zone": {"size": 0}}).status_code == 422
 
 
@@ -110,14 +106,6 @@ def test_saved_screen_is_applied_at_startup(board):
     with board.display:
         board.display.get("/api/display/state")
     assert applied == [180]
-
-
-def test_preview_shows_a_draft_without_saving_it(board):
-    phone = board.phone()
-    draft = {"pages": [[{"plugin": "demo", "widget": "main", "settings": {"size": 8}}]], "disabled": [], "plugin_settings": {}}
-    shown = phone.post("/api/admin/preview", json=draft).json()
-    assert shown[0][0]["settings"] == {"size": 8}
-    assert board.pages()[0][0]["settings"] == {"size": 3}
 
 
 def test_screen_picture_is_sent_again_only_when_it_changed(board):

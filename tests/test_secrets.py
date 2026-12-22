@@ -66,11 +66,11 @@ def test_secret_never_leaves_the_core_except_to_its_backend(live, caplog):  # no
         live.save(loop=True)  # Also fills the backup.
         state = phone.get("/api/admin/state")
         assert state.json()["secrets"] == {"live": ["token"]}
-        preview = state.json()["preview"].replace("/display", "/backends")
         draft = {k: state.json()[k] for k in ("pages", "disabled", "plugin_settings")}
+        shot = draft | {"page": 0, "width": 480, "height": 320}
         texts = [
-            saved.text, state.text, display.get("/api/display/state").text, phone.get(preview).text,
-            phone.get("/api/admin/backends").text, phone.post("/api/admin/preview", json=draft).text,
+            saved.text, state.text, display.get("/api/display/state").text,
+            phone.get("/api/admin/backends").text, phone.post("/api/admin/picture", json=shot).text,
             phone.get(PATH).text, repr(live.backend().launch), caplog.text,
         ]
         for name in ("config.json", "config.json.bak", "devices.json"):
@@ -101,7 +101,7 @@ def test_secret_survives_a_restart_and_can_be_deleted(live):  # noqa: F811
 def test_update_keeps_secrets_and_removal_deletes_them(live, tmp_path):  # noqa: F811
     def upload(secrets):
         return live.phone.post("/api/admin/plugins", content=pack(
-            tmp_path, "live", extra=[("backend/main.py", COUNT)], backend={"module": "main.py"}, secrets=secrets))
+            tmp_path, "live", code=COUNT, secrets=secrets))
 
     with live:
         assert upload(TOKEN).status_code == 200
@@ -109,9 +109,9 @@ def test_update_keeps_secrets_and_removal_deletes_them(live, tmp_path):  # noqa:
         assert live.running()["names"] == ["token"]
         # A version that no longer asks for the secret does not get it.
         assert upload({}).status_code == 200
-        until(lambda: live.backend().state == {"names": [], "length": 0})
+        until(lambda: live.state() == {"names": [], "length": 0})
         assert upload(TOKEN).status_code == 200
-        until(lambda: live.backend().state == {"names": ["token"], "length": 3})
+        until(lambda: live.state() == {"names": ["token"], "length": 3})
         live.phone.delete("/api/admin/plugins/live")
         assert "abc" not in (live.board.path / "secrets.json").read_text()
 
@@ -129,14 +129,11 @@ def test_only_paired_devices_may_change_declared_secrets(live):  # noqa: F811
 
 
 @pytest.mark.parametrize("change", [
-    {"secrets": TOKEN},
-    {"secrets": {"to/ken": {"title": "x"}}, "backend": {"module": "main.py"}},
-    {"secrets": {"token": {}}, "backend": {"module": "main.py"}},
+    {"secrets": {"to/ken": {"title": "x"}}},
+    {"secrets": {"token": {}}},
 ])
 def test_unusable_secrets_are_refused(board, change):
     add_plugin(board.plugins, "bad", **change)
-    (board.plugins / "bad" / "backend").mkdir()
-    (board.plugins / "bad" / "backend" / "main.py").write_text("")
     board.start()
     assert "secret" in board.phone().get("/api/admin/state").json()["plugin_errors"]["bad"]
 

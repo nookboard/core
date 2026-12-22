@@ -44,12 +44,13 @@
       <section id="preview">
         <div class="row">
           <p id="preview-status" class="hint grow" role="status"></p>
+          <button id="preview-back" type="button" aria-label="이전 페이지" hidden>‹</button>
+          <button id="preview-next" type="button" aria-label="다음 페이지" hidden>›</button>
           <button id="preview-live" type="button" aria-pressed="false">실제 화면</button>
           <select id="preview-size" aria-label="미리보기 크기"></select>
         </div>
         <div id="preview-stage">
-          <iframe id="preview-frame" title="Pi 화면 미리보기" sandbox="allow-scripts"></iframe>
-          <img id="preview-screen" alt="지금 Pi 화면" hidden>
+          <img id="preview-screen" alt="Pi 화면 미리보기" hidden>
         </div>
       </section>
 
@@ -70,7 +71,7 @@
           </div>
           <p id="store-status" class="hint" role="status"></p>
           <ul id="store-list"></ul>
-          <p class="hint">플러그인은 Pi 화면에서 그대로 실행됩니다. 믿을 수 있는 것만 추가하세요.</p>
+          <p class="hint">플러그인은 Pi에서 프로그램으로 실행됩니다. 믿을 수 있는 것만 추가하세요.</p>
         </section>
         <section data-view="plugins" data-preview hidden>
           <ul id="plugin-list"></ul>
@@ -89,7 +90,6 @@
         <section data-view="system" hidden>
           <div class="actions">
             <button id="undo" type="button">이전 설정으로 되돌리기</button>
-            <button id="reload" type="button">Pi 화면 새로고침</button>
             <button id="restart" type="button">Nookboard 다시 시작</button>
           </div>
           <p class="hint">플러그인 폴더의 파일을 직접 고쳤다면 다시 시작하세요.</p>

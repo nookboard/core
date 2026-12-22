@@ -59,9 +59,8 @@ def read_catalog(data: bytes) -> dict[str, tuple[Manifest, PurePosixPath]]:
                     manifest = Manifest.model_validate_json(archive.read(info))
                     if manifest.id != folder.name:
                         raise ValueError(f"id {manifest.id!r} must match folder name")
-                    for file in manifest.files():
-                        if f"{folder}/{file}" not in names:
-                            raise ValueError(f"missing {file}")
+                    if f"{folder}/{manifest.entry}" not in names:
+                        raise ValueError(f"missing {manifest.entry}")
                 except ValueError as exc:
                     log.warning("store plugin %s skipped: %s", folder.name, exc)
                 else:

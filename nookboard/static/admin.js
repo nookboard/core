@@ -117,7 +117,6 @@ async function load() {
   $("menu").hidden = false;
   document.body.classList.add("ready");
   showView();
-  loadPreview();
 }
 
 function changed() {
@@ -176,22 +175,21 @@ window.addEventListener("keydown", (event) => {
 // --- Preview -------------------------------------------------------------
 
 const PREVIEW_SIZES = ["480x320", "800x480", "1024x600", "1280x720", "1920x1080"];
-const frame = $("preview-frame");
-let frameReady = false;
 let previewTimer;
-let previewRun = 0;
-let sentDraft;
 let previewError = "";
 
 const LIVE_INTERVAL = 1000;
+const SETTLE_INTERVAL = 200; // While a plugin is starting with new settings.
+const MAX_PICTURE = 1920;
 const picture = $("preview-screen");
 let live = false; // Showing the physical screen instead of the draft.
 let liveTimer;
 let liveRun = 0;
 let liveTag;
 let liveError = "";
+let drawnPage = 0;
 
-// The size the display page gets, in CSS pixels, after scaling and rotation.
+// The size of the Pi's screen in logical pixels, after scaling and rotation.
 function previewSize() {
   if (live && picture.naturalWidth) return [picture.naturalWidth, picture.naturalHeight];
   const screen = draft.screen ?? state.display?.current;
@@ -207,22 +205,32 @@ function fitPreview() {
   const beside = matchMedia("(min-width: 1200px)").matches; // Next to the settings instead of above them.
   const zoom = Math.min($("preview").clientWidth - 32, beside ? 960 : 640) / width;
   const fit = Math.min(zoom, (innerHeight * (beside ? 0.7 : 0.35)) / height);
-  Object.assign(frame.style, { width: `${width}px`, height: `${height}px`, transform: `scale(${fit})` });
   Object.assign($("preview-stage").style, { width: `${width * fit}px`, height: `${height * fit}px` });
 }
 
-function loadPreview() {
-  frameReady = false;
-  // Setting src would add a history entry, and the back button would then only reload the preview.
-  frame.contentWindow.location.replace(new URL(state.preview, location.href).href);
-}
-
+const isShown = (item) => !draft.disabled.includes(item.plugin);
+const shownPages = () => draft.pages.filter((page) => page.some(isShown));
 function updatePreview() {
+  const count = shownPages().length;
+  drawnPage = Math.min(drawnPage, Math.max(0, count - 1));
+  $("preview-back").hidden = $("preview-next").hidden = live || count < 2;
+  $("preview-back").disabled = drawnPage === 0;
+  $("preview-next").disabled = drawnPage === count - 1;
   fitPreview();
   showPreviewStatus();
   clearTimeout(previewTimer);
-  previewTimer = setTimeout(sendPreview, 250);
+  if (live) return;
+  clearTimeout(liveTimer); // Do not restart plugins in the middle of typing.
+  previewTimer = setTimeout(watchScreen, 250);
 }
+
+function turnPreview(page) {
+  drawnPage = page;
+  updatePreview();
+  watchScreen();
+}
+$("preview-back").onclick = () => turnPreview(drawnPage - 1);
+$("preview-next").onclick = () => turnPreview(drawnPage + 1);
 
 function showPreviewStatus() {
   if (live) {
@@ -233,65 +241,53 @@ function showPreviewStatus() {
   $("preview-status").textContent = previewError || (isDirty() ? "아직 저장하지 않은 모습입니다" : "저장된 모습입니다");
 }
 
-async function sendPreview() {
-  const { pages, loop, disabled, plugin_settings } = draft;
-  const body = { pages, disabled, plugin_settings };
-  const key = JSON.stringify({ loop, ...body });
-  if (!frameReady || key === sentDraft) return;
-  const run = ++previewRun;
-  try {
-    const resolved = await api("POST", "/api/admin/preview", body);
-    if (run !== previewRun) return;
-    // The sandboxed frame has no origin to name here.
-    frame.contentWindow.postMessage({ pages: resolved, loop }, "*");
-    sentDraft = key;
-    previewError = "";
-  } catch (error) {
-    if (run !== previewRun) return;
-    previewError = error.message;
-    sentDraft = undefined; // Going back to the last good draft must clear the error.
-  }
-  showPreviewStatus();
-}
-
 // Empty pages and switched-off plugins are not displayed, so skip them when counting.
 function showInPreview(page) {
-  const shown = (items) => items.some((item) => !draft.disabled.includes(item.plugin));
-  if (!frameReady || !shown(page)) return;
-  const index = draft.pages.slice(0, draft.pages.indexOf(page)).filter(shown).length;
-  frame.contentWindow.postMessage({ page: index }, "*");
+  const index = shownPages().indexOf(page);
+  if (index >= 0 && index !== drawnPage && !live) turnPreview(index);
 }
 
-window.addEventListener("message", (event) => {
-  if (event.source !== frame.contentWindow || event.data !== "ready") return;
-  frameReady = true;
-  sentDraft = undefined;
-  sendPreview();
-});
 window.addEventListener("resize", fitPreview);
 
 $("preview-size").append(new Option("이 기기 크기", ""), ...PREVIEW_SIZES.map((size) => new Option(size.replace("x", "×"), size)));
-$("preview-size").onchange = fitPreview;
+$("preview-size").onchange = updatePreview;
 
-// Asks for the physical screen again and again, but only while someone can see it.
+function askPicture() {
+  // The browser sends the ETag along, so an unchanged screen costs almost no traffic.
+  if (live) return fetch("/api/admin/screen.png");
+  const { pages, disabled, plugin_settings } = draft;
+  const [width, height] = previewSize();
+  const shrink = Math.min(1, MAX_PICTURE / Math.max(width, height));
+  const size = { width: Math.round(width * shrink), height: Math.round(height * shrink) };
+  return fetch("/api/admin/picture", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ pages, disabled, plugin_settings, page: drawnPage, ...size }),
+  });
+}
+
+// Asks for the physical screen or the drawn draft again and again, but only while someone can see it.
 async function watchScreen() {
   clearTimeout(liveTimer);
   const run = ++liveRun;
-  if (!live || document.hidden || $("admin").hidden || $("preview").hidden) return;
+  if (!state || document.hidden || $("admin").hidden || $("preview").hidden) return;
   let error = "";
   try {
-    // The browser sends the ETag along, so an unchanged screen costs almost no traffic.
-    const response = await fetch("/api/admin/screen.png").catch(() => {
+    const response = await askPicture().catch(() => {
       throw new ApiError(0, "Pi에 연결할 수 없습니다");
     });
     if (!response.ok) {
       const detail = (await response.json().catch(() => null))?.detail;
       throw new ApiError(response.status, detail ?? `요청 실패 (${response.status})`);
     }
-    const blob = await response.blob();
+    const blob = response.status === 204 ? null : await response.blob();
     if (run !== liveRun) return;
+    if (!blob) {
+      liveTimer = setTimeout(watchScreen, SETTLE_INTERVAL);
+      return;
+    }
     const tag = response.headers.get("ETag");
-    if (tag !== liveTag) {
+    if (!tag || tag !== liveTag) {
       const old = picture.src;
       picture.src = URL.createObjectURL(blob);
       if (old) URL.revokeObjectURL(old);
@@ -302,8 +298,12 @@ async function watchScreen() {
     if (failure.status === 401) return showPairing();
     error = failure.message;
   }
-  picture.hidden = Boolean(error); // An old picture would pass for the current screen.
-  if (error !== liveError) {
+  // An old picture would pass for the current screen. For a draft, the message explains it.
+  picture.hidden = live ? Boolean(error) : picture.hidden && Boolean(error);
+  if (!live) {
+    previewError = error;
+    showPreviewStatus();
+  } else if (error !== liveError) {
     liveError = error;
     showPreviewStatus();
   }
@@ -317,10 +317,10 @@ $("preview-live").onclick = () => {
   liveError = "";
   $("preview-live").setAttribute("aria-pressed", live);
   $("preview-size").hidden = live;
-  frame.hidden = live;
+  liveTag = undefined;
+  previewError = "";
   picture.hidden = true; // Until a fresh one arrives.
-  fitPreview();
-  showPreviewStatus();
+  updatePreview();
   watchScreen();
 };
 
@@ -459,7 +459,6 @@ function removeButton(id, name) {
     requireSaved();
     if (!confirm(`${name} 플러그인을 제거할까요? 파일과 설정이 지워집니다.`)) return;
     accept(await api("DELETE", `/api/admin/plugins/${encodeURIComponent(id)}`));
-    loadPreview();
     toast(`${name} 플러그인을 제거했습니다`);
   }), { className: "danger", title: `${name} 제거` });
 }
@@ -490,7 +489,6 @@ function installButton(plugin, text) {
     requireSaved();
     toast(`${plugin.name} ${text} 중…`);
     accept(await api("POST", `/api/admin/store/${encodeURIComponent(plugin.id)}`));
-    loadPreview();
     toast(`${plugin.name} ${text}를 마쳤습니다`);
   }), { className: "primary", title: `${plugin.name} ${text}` });
 }
@@ -539,7 +537,7 @@ function storeCard(plugin) {
       h("div", { className: "grow" }, h("h3", { textContent: plugin.name }), h("p", { className: "hint", textContent: version + status }))),
     ...(plugin.description ? [h("p", { textContent: plugin.description })] : []),
     h("p", { className: "hint", textContent: `위젯: ${plugin.widgets.map((widget) => widget.name).join(", ")}` }),
-    ...backendNotice(plugin),
+    backendNotice(plugin),
     h("div", { className: "actions" }, ...actions));
 }
 
@@ -641,10 +639,9 @@ function secretField(plugin, name, spec) {
 }
 
 /** What a plugin does outside the browser, for deciding whether to install it. */
-function backendNotice({ backend }) {
-  if (!backend) return [];
-  const text = backend.network ? "Pi에서 프로그램을 실행하고, 인터넷과 내부망에 연결합니다" : "Pi에서 프로그램을 실행합니다. 네트워크는 쓰지 않습니다";
-  return [h("p", { className: "hint", textContent: text })];
+function backendNotice({ permissions }) {
+  const text = permissions.network ? "Pi에서 프로그램을 실행하고, 인터넷과 내부망에 연결합니다" : "Pi에서 프로그램을 실행합니다. 네트워크는 쓰지 않습니다";
+  return h("p", { className: "hint", textContent: text });
 }
 
 function pluginRow(plugin) {
@@ -661,11 +658,9 @@ function pluginRow(plugin) {
       h("span", { className: "grow", textContent: `${plugin.name} ${plugin.version}` }), toggle),
     ...(update ? [installButton(update, "업데이트")] : []),
     ...(removable ? [removeButton(plugin.id, plugin.name)] : [])));
-  if (plugin.backend) {
-    const line = h("p", { className: "hint" });
-    line.dataset.backend = plugin.id;
-    row.append(line);
-  }
+  const line = h("p", { className: "hint" });
+  line.dataset.backend = plugin.id;
+  row.append(line);
   const fields = [
     ...schemaFields(plugin.settings, draft.plugin_settings[plugin.id]),
     ...Object.entries(plugin.secrets).map(([name, spec]) => secretField(plugin, name, spec)),
@@ -760,14 +755,8 @@ $("install-file").onchange = guarded(async () => {
   if (!file) return;
   const before = new Set(state.plugins.map((plugin) => plugin.id));
   accept(await api("POST", "/api/admin/plugins", file));
-  loadPreview();
   const added = state.plugins.find((plugin) => !before.has(plugin.id));
   toast(added ? `${added.name} 플러그인을 추가했습니다. 페이지 구성에서 위젯을 넣어 보세요` : "플러그인을 업데이트했습니다");
-});
-
-$("reload").onclick = guarded(async () => {
-  await api("POST", "/api/admin/reload");
-  toast("Pi 화면을 새로고침합니다");
 });
 
 $("restart").onclick = guarded(async () => {

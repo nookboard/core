@@ -4,29 +4,29 @@ import pytest
 from conftest import add_plugin
 
 
-def test_default_layout_shows_installed_widgets(board):
-    item = board.pages()[0][0]
-    assert item["settings"] == {"size": 3}
-    assert board.display.get(item["module"]).status_code == 200
+def test_default_pages_show_installed_widgets(board):
+    assert "불러오는 중" in board.pages()[0][0]["message"]
+    assert board.started()["widgets"] == [{"widget": "main", "settings": {"size": 3}}]
 
 
 def test_configured_settings_override_defaults(board):
     board.config.write_text(json.dumps({"pages": [[{"plugin": "demo", "widget": "main", "settings": {"size": 9}}]]}))
-    board.start()
-    assert board.pages()[0][0]["settings"] == {"size": 9}
+    assert board.size() == 9
 
 
 def test_missing_plugin_is_reported_in_place(board):
     board.config.write_text(json.dumps({"pages": [[{"plugin": "gone", "widget": "main"}]]}))
     board.start()
-    assert board.pages()[0][0]["error"] == "not available"
+    assert "gone/main" in board.pages()[0][0]["message"]
 
 
 @pytest.mark.parametrize("bad", [
     {"api": 99},
+    {"api": 0},
+    {"code": None},
     {"id": "other"},
     {"widgets": []},
-    {"widgets": [{"id": "main", "name": "Main", "module": "main.js", "settings": {"type": "nonsense"}}]},
+    {"widgets": [{"id": "main", "name": "Main", "settings": {"type": "nonsense"}}]},
 ])
 def test_broken_plugin_does_not_block_others(board, bad):
     add_plugin(board.plugins, "bad", **bad)
@@ -36,6 +36,7 @@ def test_broken_plugin_does_not_block_others(board, bad):
     assert list(state["plugin_errors"]) == ["bad"]
 
 
-def test_only_ui_files_are_served(board):
-    assert board.display.get("/plugins/demo/manifest.json").status_code == 404
-    assert board.display.get("/plugins/demo/%2e%2e/manifest.json").status_code == 404
+def test_plugin_files_are_not_served(board):
+    phone = board.phone()
+    for path in ("/plugins/demo/manifest.json", "/plugins/demo/backend/main.py", "/static/../../plugins/demo/manifest.json"):
+        assert phone.get(path).status_code == 404

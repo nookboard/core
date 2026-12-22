@@ -1,10 +1,11 @@
-"""HTTP app: the kiosk display, the admin page and the plugin files they load."""
+"""HTTP app: what the display shows, and the admin page."""
 
 import asyncio
 import hashlib
 import json
 import secrets
 import socket
+from collections import Counter
 from collections.abc import Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -18,11 +19,13 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from .access import CODE_LIFETIME, Devices, Pairing, is_lan, is_local_name, is_loopback, lan_address
-from .backends import Backends, Launch
+from .backends import Backend, Backends, Launch
 from .config import Config, ConfigStore, Placement
 from .device import DeviceControl, DeviceError, reachable
 from .install import MAX_UPLOAD, InstallError, install, installed, remove
+from .native.board import EMPTY
 from .plugins import Registry, discover
+from .preview import PictureError, Preview
 from .screen import Screen, ScreenControl, ScreenError
 from .store import STORE_URL, Store, StoreError
 from .vault import Vault
@@ -54,6 +57,14 @@ class Draft(BaseModel):
     plugin_settings: dict[str, dict[str, Any]]
 
 
+class Shot(Draft):
+    """One page of a draft, as a picture."""
+
+    page: int = Field(ge=0)
+    width: int = Field(ge=100, le=1920)
+    height: int = Field(ge=100, le=1920)
+
+
 class ConfigUpdate(Draft):
     revision: str
     loop: bool
@@ -70,26 +81,27 @@ def effective_pages(config: Config, registry: Registry) -> list[list[Placement]]
     ]
 
 
-def layout(config: Config, registry: Registry) -> list[list[dict[str, Any]]]:
-    """Resolve pages for the display, leaving out disabled plugins and empty pages."""
+def shown_pages(config: Config, registry: Registry, find: Callable[[str], Backend]) -> list[list[dict[str, Any]]]:
+    """What the display draws: for every widget its view, or a message instead of one."""
+    seen: Counter[str] = Counter()  # Counts widgets in the same order as wanted_backends().
+
+    def show(item: Placement) -> dict[str, Any]:
+        widget = registry.widget(item.plugin, item.widget)
+        if widget is None:
+            return {"message": f"{item.plugin}/{item.widget}: 설치되어 있지 않습니다"}
+        backend, index = find(item.plugin), seen[item.plugin]
+        seen[item.plugin] += 1
+        if view := backend.views.get(index):
+            return {"view": view, "stale": backend.status != "running"}
+        if backend.error:
+            return {"message": backend.error}
+        return {"message": f"{widget.name}: 불러오는 중", "loading": True}
+
     pages = [
-        [resolve(item, config, registry) for item in page if item.plugin not in config.disabled]
+        [show(item) for item in page if item.plugin not in config.disabled]
         for page in effective_pages(config, registry)
     ]
     return [page for page in pages if page]
-
-
-def resolve(item: Placement, config: Config, registry: Registry) -> dict[str, Any]:
-    plugin = registry.plugins.get(item.plugin)
-    widget = registry.widget(item.plugin, item.widget)
-    base = {"plugin": item.plugin, "widget": item.widget}
-    if plugin is None or widget is None:
-        return base | {"error": "not available"}
-    return base | {
-        "module": f"/plugins/{item.plugin}/{widget.module}",
-        "settings": widget.defaults() | item.settings,
-        "plugin_settings": plugin.manifest.defaults() | config.plugin_settings.get(item.plugin, {}),
-    }
 
 
 def settings_errors(draft: Draft, registry: Registry) -> list[str]:
@@ -115,9 +127,7 @@ def wanted_backends(config: Config, registry: Registry, vault: Vault) -> dict[st
     wanted: dict[str, Launch | str] = {}
     for plugin_id, items in placed.items():
         plugin = registry.plugins[plugin_id]
-        manifest, backend = plugin.manifest, plugin.manifest.backend
-        if backend is None:
-            continue
+        manifest = plugin.manifest
         # Saved settings were valid, but an update may have changed what the plugin expects.
         values = {plugin_id: config.plugin_settings.get(plugin_id, {})}
         errors = settings_errors(Draft(pages=[items], disabled=[], plugin_settings=values), registry)
@@ -140,11 +150,14 @@ def wanted_backends(config: Config, registry: Registry, vault: Vault) -> dict[st
             ],
         }
         folder = plugin.path.resolve() / "backend"
-        wanted[plugin_id] = Launch(folder, backend.module, backend.network, json.dumps(start), plugin.loaded)
+        wanted[plugin_id] = Launch(
+            folder, manifest.backend.entry, manifest.permissions.network, manifest.permissions.system,
+            json.dumps(start), plugin.loaded, views=len(items),
+        )
     return wanted
 
 
-def denied(request: Request, devices: Devices, preview: str) -> str | None:
+def denied(request: Request, devices: Devices) -> str | None:
     """Return why a request is refused, or None. Paths not listed here need a paired device."""
     client = request.client.host if request.client else ""
     if not is_lan(client) or not is_local_name(request.url.hostname or ""):
@@ -158,9 +171,7 @@ def denied(request: Request, devices: Devices, preview: str) -> str | None:
         return None if is_loopback(client) else "only on the device itself"
     if path in ("/", "/admin", "/api/pair") or path.startswith("/static/"):
         return None
-    if request.method == "GET" and path.startswith(f"{preview}/"):
-        return None
-    if is_loopback(client) and (path == "/display" or path.startswith(("/api/display/", "/plugins/"))):
+    if is_loopback(client) and path.startswith("/api/display/"):
         return None
     request.state.device = devices.find(request.cookies.get(COOKIE))
     return None if request.state.device else "device not paired"
@@ -187,11 +198,8 @@ def create_app(
     vault = Vault(config_path.with_name("secrets.json"))
     pairing = Pairing()
     backends = Backends()
+    pictures = Preview(backends)
     boot = secrets.token_hex(4)
-    reloads = 0
-    # Previews run plugin code in a sandboxed frame, which sends no cookies. This path stands in for
-    # them and opens only the display page and plugin files, never the admin API.
-    preview = f"/preview/{secrets.token_urlsafe(16)}"
     # Changing the screen takes a moment, and no other change may slip in meanwhile.
     changing = asyncio.Lock()
 
@@ -199,68 +207,49 @@ def create_app(
     async def lifespan(_: FastAPI):
         task = asyncio.create_task(screen.apply_at_startup(store.config.screen)) if store.config.screen else None
         backends.open()
+        pictures.open()
         run_backends()
         yield
         if task:
             task.cancel()
+        await pictures.close()
         await backends.close()
 
     app = FastAPI(title="Nookboard", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 
     @app.middleware("http")
     async def guard(request: Request, call_next):
-        reason = denied(request, devices, preview)
+        reason = denied(request, devices)
         if reason:
             response = JSONResponse({"detail": reason}, 401 if reason == "device not paired" else 403)
         else:
             response = await call_next(request)
-        # Always revalidate, or updated plugins would keep running from the browser cache.
+        # Always revalidate, or an old admin page would keep running after an update.
         response.headers["Cache-Control"] = "no-cache"
         response.headers["X-Content-Type-Options"] = "nosniff"
-        if not reason and request.scope["path"].startswith(("/static/", "/preview/")):
-            response.headers["Access-Control-Allow-Origin"] = "*"  # A sandboxed frame has no origin.
         return response
 
     # Handlers are async so they all run on one thread. Those that wait for the screen hold the lock.
 
     @app.get("/")
-    async def index(request: Request):
-        return RedirectResponse("/display" if is_loopback(request.client.host) else "/admin")
-
-    @app.get("/display")
-    async def display():
-        return FileResponse(STATIC / "display.html")
-
-    @app.get(f"{preview}/display")
-    async def preview_display():
-        # Also sandboxed when opened outside the admin page's frame.
-        csp = "sandbox allow-scripts; frame-ancestors 'self'"
-        return FileResponse(STATIC / "display.html", headers={"Content-Security-Policy": csp})
+    async def index():
+        return RedirectResponse("/admin")
 
     @app.get("/admin")
     async def admin():
         csp = "default-src 'self'; img-src 'self' data: blob:; frame-ancestors 'none'; base-uri 'none'"
         return FileResponse(STATIC / "admin.html", headers={"Content-Security-Policy": csp})
 
-    def backend_views() -> dict[str, dict[str, Any]]:
-        return {id: backends.get(id).view() for id, p in registry.plugins.items() if p.manifest.backend}
-
     def backend_status() -> dict[str, dict[str, Any]]:
-        return {id: {"status": v["status"], "error": v["error"]} for id, v in backend_views().items()}
-
-    @app.get(f"{preview}/backends")
-    async def preview_backends():
-        """The running backends, which know only the saved settings and not the previewed ones."""
-        return backend_views()
+        found = {id: backends.get(id) for id in registry.plugins}
+        return {id: {"status": b.status, "error": b.error} for id, b in found.items()}
 
     @app.get("/api/display/state")
     async def display_state():
         return {
-            "boot": f"{boot}-{reloads}",
-            "revision": store.config.revision,
-            "pages": layout(store.config, registry),
+            "boot": boot,
             "loop": store.config.loop,
-            "backends": backend_views(),
+            "pages": shown_pages(store.config, registry, backends.get),
             "paired": bool(devices.items),
             "pairing": pairing.id,
         }
@@ -272,11 +261,13 @@ def create_app(
             raise HTTPException(503, "네트워크에 연결되어 있지 않습니다")
         code = pairing.open()
         url = f"http://{address}:{port}/admin"
+        qr = segno.make(f"{url}#{code}", error="m")
         return {
             "id": pairing.id,
             "code": code,
             "url": url,
-            "qr": segno.make(f"{url}#{code}", error="m").svg_data_uri(scale=4, border=3, light="#fff"),
+            "qr": qr.svg_data_uri(scale=4, border=3, light="#fff"),
+            "modules": ["".join(str(int(dark)) for dark in line) for line in qr.matrix],
             "expires_in": CODE_LIFETIME,
         }
 
@@ -350,7 +341,6 @@ def create_app(
             "screen": store.config.screen,
             "display": display,
             "display_error": display_error,
-            "preview": f"{preview}/display",
             "can_undo": store.can_undo,
             "config_error": store.error,
             "plugins": [p.manifest for p in registry.plugins.values()],
@@ -382,9 +372,8 @@ def create_app(
         run_backends()
 
     def rescan() -> None:
-        nonlocal registry, reloads
+        nonlocal registry
         registry = discover(*roots)
-        reloads += 1  # A page cannot replace a widget it already loaded, so the display must reload.
         run_backends()
 
     def reserved() -> set[str]:
@@ -410,13 +399,21 @@ def create_app(
             await change_config(Config(**body.model_dump(exclude={"revision"})))
         return await admin_view(request)
 
-    @app.post("/api/admin/preview")
-    async def preview_pages(body: Draft):
-        """Resolve an unsaved draft the same way the display would show it."""
-        errors = settings_errors(body, registry)
-        if errors:
+    @app.post("/api/admin/picture")
+    async def draft_picture(body: Shot, request: Request):
+        """One page of an unsaved draft, as the display would draw it."""
+        if errors := settings_errors(body, registry):
             raise HTTPException(422, "\n".join(errors))
-        return layout(Config(**body.model_dump()), registry)
+        config = Config(**body.model_dump(exclude={"page", "width", "height"}))
+        try:
+            find = pictures.follow(request.state.device.id, wanted_backends(config, registry, vault))
+            pages = shown_pages(config, registry, find) or [[EMPTY]]
+            items = pages[min(body.page, len(pages) - 1)]
+            if pictures.settling and any("loading" in item for item in items):
+                return Response(status_code=204)
+            return Response(await pictures.draw(items, body.width, body.height), media_type="image/png")
+        except PictureError as exc:
+            raise HTTPException(503, str(exc)) from None
 
     @app.get("/api/admin/screen.png")
     async def screen_picture(request: Request):
@@ -510,23 +507,9 @@ def create_app(
         if not devices.remove(device_id):
             raise HTTPException(404, "이미 해제된 기기입니다")
 
-    @app.post("/api/admin/reload", status_code=204)
-    async def reload_display():
-        nonlocal reloads
-        reloads += 1
-
     @app.post("/api/admin/restart", status_code=204)
     async def restart_server():
         restart()
-
-    @app.get("/plugins/{plugin_id}/{path:path}")
-    @app.get(f"{preview}/plugins/{{plugin_id}}/{{path:path}}")
-    async def plugin_file(plugin_id: str, path: str, request: Request):
-        # Only ui/ is served, so other plugin files never reach the browser.
-        plugin = registry.plugins.get(plugin_id)
-        if plugin is None:
-            raise HTTPException(404)
-        return await StaticFiles(directory=plugin.path / "ui").get_response(path, request.scope)
 
     app.mount("/static", StaticFiles(directory=STATIC))
     return app
