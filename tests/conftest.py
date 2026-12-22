@@ -24,6 +24,7 @@ def add_plugin(root, name, **overrides):
 class FakeScreen:
     def __init__(self):
         self.current = Screen(mode="480x320")
+        self.picture = b"first"
 
     async def read(self):
         return ScreenInfo(name="SPI-1", modes=["480x320"], current=self.current)
@@ -32,6 +33,11 @@ class FakeScreen:
         if screen.mode != "480x320":
             raise ScreenError("unsupported mode")
         self.current = screen
+
+    async def capture(self):
+        if self.picture is None:
+            raise ScreenError("no screen")
+        return self.picture
 
 
 class Board:

@@ -20,12 +20,15 @@ OUTPUT = {
 def calls(monkeypatch):
     made = []
 
-    async def fake(*args):
+    async def fake(command, *args):
+        if command == "grim":
+            made.append(args)
+            return b"png"
         if args == ("--json",):
             return json.dumps([{"name": "off", "enabled": False}, OUTPUT]).encode()
         made.append(args)
 
-    monkeypatch.setattr(screen, "wlr_randr", fake)
+    monkeypatch.setattr(screen, "run", fake)
     return made
 
 
@@ -48,3 +51,16 @@ def test_refuses_a_mode_the_screen_does_not_have(calls):
     with pytest.raises(ScreenError):
         asyncio.run(ScreenControl().apply(Screen(mode="800x600")))
     assert calls == []
+
+
+def test_viewers_at_the_same_moment_share_one_capture(calls, monkeypatch):
+    async def watch():
+        control = ScreenControl()
+        assert await asyncio.gather(control.capture(), control.capture()) == [b"png", b"png"]
+        assert len(calls) == 1
+        assert calls[0][-3:] == ("-o", "HDMI-A-1", "-")
+        monkeypatch.setattr(screen, "CAPTURE_LIFETIME", -1)
+        await control.capture()
+        assert len(calls) == 2
+
+    asyncio.run(watch())

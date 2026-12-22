@@ -2,7 +2,7 @@ import pytest
 
 from nookboard import access
 
-PRIVATE = ["/display", "/api/display/state", "/api/admin/state", "/plugins/demo/main.js", "/anything"]
+PRIVATE = ["/display", "/api/display/state", "/api/admin/state", "/api/admin/screen.png", "/plugins/demo/main.js", "/anything"]
 
 
 @pytest.mark.parametrize("path", PRIVATE)

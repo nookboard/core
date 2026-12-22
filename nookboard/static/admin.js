@@ -150,6 +150,7 @@ function showView() {
   toggleMenu(false);
   scrollTo(0, 0);
   fitPreview(); // It had no width to measure while it was hidden.
+  watchScreen();
   if (view.dataset.view === "store" && !store) loadStore();
 }
 
@@ -181,8 +182,17 @@ let previewRun = 0;
 let sentDraft;
 let previewError = "";
 
+const LIVE_INTERVAL = 1000;
+const picture = $("preview-screen");
+let live = false; // Showing the physical screen instead of the draft.
+let liveTimer;
+let liveRun = 0;
+let liveTag;
+let liveError = "";
+
 // The size the display page gets, in CSS pixels, after scaling and rotation.
 function previewSize() {
+  if (live && picture.naturalWidth) return [picture.naturalWidth, picture.naturalHeight];
   const screen = draft.screen ?? state.display?.current;
   const [width, height] = ($("preview-size").value || screen?.mode || PREVIEW_SIZES[0]).split("x").map(Number);
   const scale = screen?.scale ?? 1;
@@ -214,6 +224,11 @@ function updatePreview() {
 }
 
 function showPreviewStatus() {
+  if (live) {
+    const unsaved = isDirty() ? ". 저장하지 않은 변경은 나오지 않습니다" : "";
+    $("preview-status").textContent = liveError || `지금 Pi 화면입니다${unsaved}`;
+    return;
+  }
   $("preview-status").textContent = previewError || (isDirty() ? "아직 저장하지 않은 모습입니다" : "저장된 모습입니다");
 }
 
@@ -256,6 +271,57 @@ window.addEventListener("resize", fitPreview);
 
 $("preview-size").append(new Option("이 기기 크기", ""), ...PREVIEW_SIZES.map((size) => new Option(size.replace("x", "×"), size)));
 $("preview-size").onchange = fitPreview;
+
+// Asks for the physical screen again and again, but only while someone can see it.
+async function watchScreen() {
+  clearTimeout(liveTimer);
+  const run = ++liveRun;
+  if (!live || document.hidden || $("admin").hidden || $("preview").hidden) return;
+  let error = "";
+  try {
+    // The browser sends the ETag along, so an unchanged screen costs almost no traffic.
+    const response = await fetch("/api/admin/screen.png").catch(() => {
+      throw new ApiError(0, "Pi에 연결할 수 없습니다");
+    });
+    if (!response.ok) {
+      const detail = (await response.json().catch(() => null))?.detail;
+      throw new ApiError(response.status, detail ?? `요청 실패 (${response.status})`);
+    }
+    const blob = await response.blob();
+    if (run !== liveRun) return;
+    const tag = response.headers.get("ETag");
+    if (tag !== liveTag) {
+      const old = picture.src;
+      picture.src = URL.createObjectURL(blob);
+      if (old) URL.revokeObjectURL(old);
+      liveTag = tag;
+    }
+  } catch (failure) {
+    if (run !== liveRun) return;
+    if (failure.status === 401) return showPairing();
+    error = failure.message;
+  }
+  picture.hidden = Boolean(error); // An old picture would pass for the current screen.
+  if (error !== liveError) {
+    liveError = error;
+    showPreviewStatus();
+  }
+  liveTimer = setTimeout(watchScreen, LIVE_INTERVAL);
+}
+
+picture.onload = fitPreview;
+document.addEventListener("visibilitychange", watchScreen);
+$("preview-live").onclick = () => {
+  live = !live;
+  liveError = "";
+  $("preview-live").setAttribute("aria-pressed", live);
+  $("preview-size").hidden = live;
+  frame.hidden = live;
+  picture.hidden = true; // Until a fresh one arrives.
+  fitPreview();
+  showPreviewStatus();
+  watchScreen();
+};
 
 // --- Screen --------------------------------------------------------------
 

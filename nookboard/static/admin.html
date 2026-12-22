@@ -44,10 +44,12 @@
       <section id="preview">
         <div class="row">
           <p id="preview-status" class="hint grow" role="status"></p>
+          <button id="preview-live" type="button" aria-pressed="false">실제 화면</button>
           <select id="preview-size" aria-label="미리보기 크기"></select>
         </div>
         <div id="preview-stage">
           <iframe id="preview-frame" title="Pi 화면 미리보기" sandbox="allow-scripts"></iframe>
+          <img id="preview-screen" alt="지금 Pi 화면" hidden>
         </div>
       </section>
 

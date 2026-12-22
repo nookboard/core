@@ -1,6 +1,7 @@
 """HTTP app: the kiosk display, the admin page and the plugin files they load."""
 
 import asyncio
+import hashlib
 import secrets
 from collections.abc import Callable
 from contextlib import asynccontextmanager
@@ -172,7 +173,7 @@ def create_app(
 
     @app.get("/admin")
     async def admin():
-        csp = "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'"
+        csp = "default-src 'self'; img-src 'self' data: blob:; frame-ancestors 'none'; base-uri 'none'"
         return FileResponse(STATIC / "admin.html", headers={"Content-Security-Policy": csp})
 
     @app.get("/api/display/state")
@@ -282,6 +283,18 @@ def create_app(
         if errors:
             raise HTTPException(422, "\n".join(errors))
         return layout(Config(**body.model_dump()), registry)
+
+    @app.get("/api/admin/screen.png")
+    async def screen_picture(request: Request):
+        """What the physical screen shows right now. An unchanged picture is not sent again."""
+        try:
+            png = await screen.capture()
+        except ScreenError as exc:
+            raise HTTPException(503, str(exc)) from None
+        headers = {"ETag": f'"{hashlib.sha256(png).hexdigest()}"'}
+        if request.headers.get("if-none-match") == headers["ETag"]:
+            return Response(status_code=304, headers=headers)
+        return Response(png, media_type="image/png", headers=headers)
 
     @app.post("/api/admin/undo")
     async def undo(request: Request):

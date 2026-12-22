@@ -1,9 +1,10 @@
-"""The physical screen: its resolution, rotation and scale, controlled through wlr-randr."""
+"""The physical screen: its settings, controlled through wlr-randr, and its picture, taken with grim."""
 
 import asyncio
 import json
 import logging
 import os
+import time
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
@@ -11,6 +12,7 @@ from pydantic import BaseModel, Field
 log = logging.getLogger(__name__)
 
 TIMEOUT = 5
+CAPTURE_LIFETIME = 0.5
 
 
 class Screen(BaseModel):
@@ -29,15 +31,15 @@ class ScreenError(Exception):
     pass
 
 
-async def wlr_randr(*args: str) -> bytes:
+async def run(command: str, *args: str) -> bytes:
     # The server starts before the desktop, so its environment may not name the display yet.
     env = {"WAYLAND_DISPLAY": "wayland-0"} | os.environ
     try:
         process = await asyncio.create_subprocess_exec(
-            "wlr-randr", *args, env=env, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+            command, *args, env=env, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
         )
     except OSError as exc:
-        raise ScreenError(f"wlr-randr를 실행할 수 없습니다: {exc}") from None
+        raise ScreenError(f"{command}를 실행할 수 없습니다: {exc}") from None
     try:
         out, err = await asyncio.wait_for(process.communicate(), TIMEOUT)
     except TimeoutError:
@@ -45,7 +47,7 @@ async def wlr_randr(*args: str) -> bytes:
         await process.wait()
         raise ScreenError("화면이 응답하지 않습니다") from None
     if process.returncode:
-        raise ScreenError(err.decode(errors="replace").strip() or "화면 설정을 바꾸지 못했습니다")
+        raise ScreenError(err.decode(errors="replace").strip() or f"{command} 실행에 실패했습니다")
     return out
 
 
@@ -68,8 +70,12 @@ def parse(outputs: list[dict[str, Any]]) -> ScreenInfo:
 
 
 class ScreenControl:
+    def __init__(self) -> None:
+        self._capturing = asyncio.Lock()
+        self._captured: tuple[float, bytes] | None = None
+
     async def read(self) -> ScreenInfo:
-        return parse(json.loads(await wlr_randr("--json")))
+        return parse(json.loads(await run("wlr-randr", "--json")))
 
     async def apply(self, screen: Screen) -> None:
         info = await self.read()
@@ -81,7 +87,16 @@ class ScreenControl:
         args += ["--transform", str(screen.rotation) if screen.rotation else "normal"]
         if screen.mode != info.current.mode:
             args += ["--mode", screen.mode]
-        await wlr_randr(*args)
+        await run("wlr-randr", *args)
+
+    async def capture(self) -> bytes:
+        """Take a PNG of the screen. Everyone watching at the same moment shares one."""
+        async with self._capturing:
+            if self._captured is None or time.monotonic() - self._captured[0] > CAPTURE_LIFETIME:
+                name = (await self.read()).name
+                png = await run("grim", "-t", "png", "-l", "1", "-o", name, "-")
+                self._captured = time.monotonic(), png
+            return self._captured[1]
 
     async def apply_at_startup(self, screen: Screen) -> None:
         """Keep trying for a while, because the desktop starts after the server."""

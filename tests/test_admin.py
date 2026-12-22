@@ -110,3 +110,20 @@ def test_preview_shows_a_draft_without_saving_it(board):
     shown = phone.post("/api/admin/preview", json=draft).json()
     assert shown[0][0]["settings"] == {"size": 8}
     assert board.pages()[0][0]["settings"] == {"size": 3}
+
+
+def test_screen_picture_is_sent_again_only_when_it_changed(board):
+    phone = board.phone()
+    first = phone.get("/api/admin/screen.png")
+    assert (first.content, first.headers["content-type"]) == (b"first", "image/png")
+    seen = {"If-None-Match": first.headers["etag"]}
+    assert phone.get("/api/admin/screen.png", headers=seen).status_code == 304
+    board.screen.picture = b"second"
+    assert phone.get("/api/admin/screen.png", headers=seen).content == b"second"
+
+
+def test_missing_screen_is_reported_instead_of_a_picture(board):
+    board.screen.picture = None
+    response = board.phone().get("/api/admin/screen.png")
+    assert response.status_code == 503
+    assert response.json()["detail"] == "no screen"
