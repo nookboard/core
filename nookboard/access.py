@@ -39,6 +39,18 @@ def is_local_name(host: str) -> bool:
     return host in ("localhost", socket.gethostname().lower()) or host.endswith(".local") or is_lan(host)
 
 
+def screen_token(path: Path) -> str:
+    """The secret that only programs with access to the home folder can know. Made once."""
+    try:
+        if token := path.read_text():
+            return token
+    except FileNotFoundError:
+        pass
+    token = secrets.token_urlsafe(32)
+    write_private(path, token)
+    return token
+
+
 def lan_address() -> str | None:
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
         try:

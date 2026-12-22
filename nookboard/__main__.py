@@ -3,13 +3,13 @@ import json
 import os
 import sys
 import urllib.error
-import urllib.request
 from pathlib import Path
 
 import segno
 import uvicorn
 
 from .app import create_app
+from .local import TOKEN, Server
 from .store import STORE_URL
 
 
@@ -36,13 +36,13 @@ def run(args: argparse.Namespace) -> None:
 
 def pair(args: argparse.Namespace) -> None:
     """Show a pairing code in the terminal, for when the display is not usable."""
-    request = urllib.request.Request(f"http://127.0.0.1:{args.port}/api/display/pairing", method="POST")
+    server = Server(f"http://127.0.0.1:{args.port}", args.config.with_name(TOKEN))
     try:
-        with urllib.request.urlopen(request, timeout=5) as response:
+        with server.open("display/pairing", method="POST") as response:
             info = json.load(response)
     except urllib.error.HTTPError as exc:
         sys.exit(json.load(exc)["detail"])
-    except urllib.error.URLError:
+    except OSError:
         sys.exit(f"포트 {args.port}에서 실행 중인 Nookboard가 없습니다")
     segno.make(f"{info['url']}#{info['code']}", error="m").terminal(compact=True)
     print(f"{info['url']}\n코드: {info['code']} ({info['expires_in'] // 60}분 동안 한 번만 사용 가능)")

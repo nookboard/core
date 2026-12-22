@@ -18,11 +18,12 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from .access import CODE_LIFETIME, Devices, Pairing, is_lan, is_local_name, is_loopback, lan_address
+from .access import CODE_LIFETIME, Devices, Pairing, is_lan, is_local_name, is_loopback, lan_address, screen_token
 from .backends import Backend, Backends, Launch
 from .config import Config, ConfigStore, Placement
 from .device import DeviceControl, DeviceError, reachable
 from .install import MAX_UPLOAD, InstallError, install, installed, remove
+from .local import HEADER, TOKEN
 from .native.board import EMPTY
 from .plugins import Registry, discover
 from .preview import PictureError, Preview
@@ -157,7 +158,7 @@ def wanted_backends(config: Config, registry: Registry, vault: Vault) -> dict[st
     return wanted
 
 
-def denied(request: Request, devices: Devices) -> str | None:
+def denied(request: Request, devices: Devices, token: str) -> str | None:
     """Return why a request is refused, or None. Paths not listed here need a paired device."""
     client = request.client.host if request.client else ""
     if not is_lan(client) or not is_local_name(request.url.hostname or ""):
@@ -166,12 +167,15 @@ def denied(request: Request, devices: Devices) -> str | None:
     if request.method not in ("GET", "HEAD") and origin and urlsplit(origin).netloc != request.headers.get("host"):
         return "cross-origin request"
 
+    # Plugins may reach this server from the same machine, so the address alone is not enough.
+    known = secrets.compare_digest(request.headers.get(HEADER, "").encode(), token.encode())
+    on_screen = is_loopback(client) and known
     path = request.scope["path"]
     if path.startswith("/api/device/"):  # Not even for paired devices: only the screen itself.
-        return None if is_loopback(client) else "only on the device itself"
+        return None if on_screen else "only on the device itself"
     if path in ("/", "/admin", "/api/pair") or path.startswith("/static/"):
         return None
-    if is_loopback(client) and path.startswith("/api/display/"):
+    if on_screen and path.startswith("/api/display/"):
         return None
     request.state.device = devices.find(request.cookies.get(COOKIE))
     return None if request.state.device else "device not paired"
@@ -196,6 +200,7 @@ def create_app(
     store = ConfigStore(config_path)
     devices = Devices(config_path.with_name("devices.json"))
     vault = Vault(config_path.with_name("secrets.json"))
+    token = screen_token(config_path.with_name(TOKEN))
     pairing = Pairing()
     backends = Backends()
     pictures = Preview(backends)
@@ -219,7 +224,7 @@ def create_app(
 
     @app.middleware("http")
     async def guard(request: Request, call_next):
-        reason = denied(request, devices)
+        reason = denied(request, devices, token)
         if reason:
             response = JSONResponse({"detail": reason}, 401 if reason == "device not paired" else 403)
         else:

@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 from nookboard.app import create_app, wanted_backends
 from nookboard.config import ConfigStore
 from nookboard.device import DeviceError
+from nookboard.local import HEADER, TOKEN
 from nookboard.plugins import discover
 from nookboard.screen import Screen, ScreenError, ScreenInfo
 from nookboard.vault import Vault
@@ -82,7 +83,13 @@ class Board:
             self.plugins, self.installed, self.config, restart=self._restart, screen=self.screen,
             device=self.device, store_url=self.store.as_uri(),
         )
-        self.display = TestClient(self.app, base_url="http://127.0.0.1:8080", client=("127.0.0.1", 5000))
+        self.display = self.local(self.config.with_name(TOKEN).read_text())
+
+    def local(self, token=""):
+        """A program on the same machine. Only the display knows the token."""
+        return TestClient(
+            self.app, base_url="http://127.0.0.1:8080", client=("127.0.0.1", 5000), headers={HEADER: token}
+        )
 
     def _restart(self):
         self.restarts += 1

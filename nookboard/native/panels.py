@@ -6,12 +6,12 @@ The settings work without a network, which is when they are needed most.
 import json
 import threading
 import urllib.error
-import urllib.request
 from collections.abc import Callable
 from typing import Any
 
 from gi.repository import Gdk, GLib, Gtk, Pango
 
+from ..local import Server
 from .keyboard import Keyboard
 from .painter import keep_words
 
@@ -46,12 +46,12 @@ CSS = """
 """
 
 
-def request(url: str, body: Any = None, method: str | None = None, timeout: float = TIMEOUT) -> tuple[Any, str | None]:
+def request(
+    server: Server, path: str, body: Any = None, method: str | None = None, timeout: float = TIMEOUT
+) -> tuple[Any, str | None]:
     """The answer, and what went wrong if there is none."""
-    data = None if body is None else json.dumps(body).encode()
-    call = urllib.request.Request(url, data, {"Content-Type": "application/json"}, method=method)
     try:
-        with urllib.request.urlopen(call, timeout=timeout) as response:
+        with server.open(path, body, method, timeout) as response:
             text = response.read()
             return json.loads(text) if text else None, None
     except urllib.error.HTTPError as exc:
@@ -131,7 +131,7 @@ def qr_code(modules: list[str], size: int) -> Gtk.DrawingArea:
 
 
 class Panels(Gtk.Box):
-    def __init__(self, server: str, closed: Callable[[], None]):
+    def __init__(self, server: Server, closed: Callable[[], None]):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, visible=False)
         self.add_css_class("panel")
         self.server, self.closed = server, closed
@@ -209,7 +209,7 @@ class Panels(Gtk.Box):
             return GLib.SOURCE_REMOVE
 
         def work() -> None:
-            GLib.idle_add(finish, *request(f"{self.server}/api/{path}", body, method, timeout))
+            GLib.idle_add(finish, *request(self.server, path, body, method, timeout))
 
         threading.Thread(target=work, daemon=True).start()
 

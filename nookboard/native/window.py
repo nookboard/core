@@ -3,7 +3,6 @@
 import os
 import threading
 import time
-import urllib.request
 from datetime import datetime
 
 # A small screen needs no graphics chip, and going without one saves its drivers' memory.
@@ -21,6 +20,7 @@ gi.require_version("Gdk", "4.0")
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gdk, GLib, Gtk  # noqa: E402
 
+from ..local import Server  # noqa: E402
 from .board import Board  # noqa: E402
 from .painter import draw_notice, draw_page  # noqa: E402
 from .panels import Panels, use_style  # noqa: E402
@@ -29,18 +29,18 @@ from .touch import Touch  # noqa: E402
 POLL_SECONDS = 2
 
 
-def fetch(url: str) -> bytes | None:
+def fetch(server: Server) -> bytes | None:
     try:
-        with urllib.request.urlopen(url, timeout=5) as response:
+        with server.open("display/state") as response:
             return response.read()
     except OSError:
         return None
 
 
 class Display:
-    def __init__(self, app: Gtk.Application, url: str):
+    def __init__(self, app: Gtk.Application, server: Server):
         self.board = Board()
-        self.url = f"{url}/api/display/state"
+        self.server = server
         self.touch = Touch()
         self.boot: str | None = None
         self.unpaired = False  # Nobody can change anything yet, so show how to.
@@ -56,7 +56,7 @@ class Display:
         window = Gtk.ApplicationWindow(application=app, title="Nookboard")
         Gtk.Settings.get_default().set_property("gtk-enable-animations", False)
         use_style()
-        self.panels = Panels(url, self.area.queue_draw)
+        self.panels = Panels(server, self.area.queue_draw)
         layers = Gtk.Overlay(child=self.area)
         layers.add_overlay(self.panels)
         window.set_child(layers)
@@ -69,7 +69,7 @@ class Display:
 
     def poll(self) -> None:
         while True:
-            GLib.idle_add(self.receive, fetch(self.url))
+            GLib.idle_add(self.receive, fetch(self.server))
             time.sleep(POLL_SECONDS)
 
     def receive(self, raw: bytes | None) -> None:
@@ -121,7 +121,7 @@ class Display:
             draw_notice(ctx, "서버 연결 끊김", width, height)
 
 
-def run(url: str) -> None:
+def run(server: Server) -> None:
     app = Gtk.Application(application_id="org.nookboard.Display")
-    app.connect("activate", lambda app: Display(app, url))
+    app.connect("activate", lambda app: Display(app, server))
     app.run()

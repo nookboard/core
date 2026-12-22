@@ -75,3 +75,24 @@ def test_removed_device_loses_access(board):
     assert first.delete(f"/api/admin/devices/{target['id']}").status_code == 204
     assert second.get("/api/admin/state").status_code == 401
     assert first.get("/api/admin/state").status_code == 200
+
+
+def test_only_the_display_itself_is_trusted_on_this_machine(board):
+    token = board.config.with_name("screen.token")
+    assert token.stat().st_mode & 0o777 == 0o600
+    for program in (board.local(), board.local("wrong")):
+        assert program.get("/api/display/state").status_code == 401
+        assert program.post("/api/display/pairing").status_code == 401
+        assert program.post("/api/device/reboot").status_code == 403
+    assert board.device.calls == []
+    # Knowing the token does not help from another machine.
+    stranger = board.remote()
+    stranger.headers["X-Nookboard-Screen"] = token.read_text()
+    assert stranger.post("/api/device/reboot").status_code == 403
+    assert stranger.get("/api/display/state").status_code == 401
+
+
+def test_display_stays_trusted_after_a_restart(board):
+    token = board.display.headers["X-Nookboard-Screen"]
+    board.start()
+    assert board.local(token).get("/api/display/state").status_code == 200
