@@ -34,21 +34,14 @@
       <a href="#store">스토어</a>
       <a href="#plugins">설치됨 <span id="update-count" class="badge" hidden></span></a>
       <p class="group">시스템</p>
-      <a href="#devices">등록된 기기</a>
-      <a href="#system">관리</a>
+      <a href="#system">기기와 관리</a>
     </nav>
     <div id="backdrop" hidden></div>
 
     <main id="content">
       <p id="config-error" class="warning" hidden></p>
       <section id="preview">
-        <div class="row">
-          <p id="preview-status" class="hint grow" role="status"></p>
-          <button id="preview-back" type="button" aria-label="이전 페이지" hidden>‹</button>
-          <button id="preview-next" type="button" aria-label="다음 페이지" hidden>›</button>
-          <button id="preview-live" type="button" aria-pressed="false">실제 화면</button>
-          <select id="preview-size" aria-label="미리보기 크기"></select>
-        </div>
+        <p id="preview-status" class="hint" role="status" hidden></p>
         <div id="preview-stage">
           <img id="preview-screen" alt="Pi 화면 미리보기" hidden>
         </div>
@@ -56,13 +49,17 @@
 
       <div id="views">
         <section data-view="pages" data-preview hidden>
-          <label class="field toggle"><span>무한 스와이프</span><input id="loop" type="checkbox"></label>
-          <p class="hint">마지막 페이지에서 더 밀면 첫 페이지로, 첫 페이지에서 반대로 밀면 마지막 페이지로 이어집니다.</p>
-          <div id="page-list"></div>
-          <button id="add-page" type="button">페이지 추가</button>
+          <div id="page-strip" role="group" aria-label="페이지"></div>
+          <div id="page-editor"></div>
         </section>
         <section data-view="screen" data-preview hidden>
           <div id="screen-fields"></div>
+          <label class="field toggle"><span>무한 스와이프</span><input id="loop" type="checkbox"></label>
+          <p class="hint">마지막 페이지에서 더 밀면 첫 페이지로 이어집니다.</p>
+          <h2>미리보기</h2>
+          <label class="field toggle"><span>지금 Pi 화면 보기</span><input id="preview-live" type="checkbox"></label>
+          <label id="preview-size-field" class="field"><span>다른 크기의 화면으로 보기</span><select id="preview-size"></select></label>
+          <p class="hint">미리보기에만 적용되고 저장되지 않습니다.</p>
         </section>
         <section data-view="store" hidden>
           <div class="row">
@@ -70,11 +67,11 @@
             <button id="store-refresh" type="button">새로고침</button>
           </div>
           <p id="store-status" class="hint" role="status"></p>
-          <ul id="store-list"></ul>
+          <ul id="store-list" class="cards"></ul>
           <p class="hint">플러그인은 Pi에서 프로그램으로 실행됩니다. 믿을 수 있는 것만 추가하세요.</p>
         </section>
-        <section data-view="plugins" data-preview hidden>
-          <ul id="plugin-list"></ul>
+        <section data-view="plugins" hidden>
+          <ul id="plugin-list" class="cards"></ul>
           <div class="actions">
             <a class="button" href="#store">스토어에서 찾기</a>
             <button id="install" type="button">ZIP으로 추가</button>
@@ -82,17 +79,20 @@
           <p class="hint">ZIP의 플러그인은 Pi에서 프로그램을 실행하고 네트워크에 연결할 수 있습니다. 믿을 수 있는 것만 추가하세요.</p>
           <input id="install-file" type="file" accept=".zip,application/zip" hidden>
         </section>
-        <section data-view="devices" hidden>
+        <section data-view="system" hidden>
+          <h2>등록된 기기</h2>
           <ul id="device-list"></ul>
           <button id="add-device" type="button">다른 기기 등록</button>
           <div id="new-device" hidden></div>
-        </section>
-        <section data-view="system" hidden>
-          <div class="actions">
-            <button id="undo" type="button">이전 설정으로 되돌리기</button>
-            <button id="restart" type="button">Nookboard 다시 시작</button>
+          <h2>문제가 생겼을 때</h2>
+          <div class="row help">
+            <p class="grow">이전 설정으로 되돌리기<span class="hint">마지막으로 저장하기 전으로 돌아갑니다</span></p>
+            <button id="undo" type="button">되돌리기</button>
           </div>
-          <p class="hint">플러그인 폴더의 파일을 직접 고쳤다면 다시 시작하세요.</p>
+          <div class="row help">
+            <p class="grow">Nookboard 다시 시작<span class="hint">플러그인 파일을 직접 고쳤을 때도 필요합니다</span></p>
+            <button id="restart" type="button">다시 시작</button>
+          </div>
         </section>
       </div>
     </main>
@@ -102,6 +102,14 @@
     <button id="discard" type="button">취소</button>
     <button id="save" type="button" class="primary">저장</button>
   </footer>
+  <dialog id="picker" aria-labelledby="picker-title">
+    <div class="row">
+      <h2 id="picker-title" class="grow"></h2>
+      <button id="picker-close" type="button">닫기</button>
+    </div>
+    <ul id="picker-list"></ul>
+    <a class="button" href="#store">스토어에서 더 찾기</a>
+  </dialog>
   <p id="toast" role="status" hidden></p>
 </body>
 </html>
