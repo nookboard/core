@@ -99,8 +99,8 @@ $("pair-form").addEventListener("submit", (event) => {
 
 const pluginById = (id) => state.plugins.find((plugin) => plugin.id === id);
 const widgetOf = (item) => pluginById(item.plugin)?.widgets.find((widget) => widget.id === item.widget);
-const draftOf = ({ pages, disabled, plugin_settings, screen }) =>
-  structuredClone({ pages, disabled, plugin_settings, screen });
+const draftOf = ({ pages, loop, disabled, plugin_settings, screen }) =>
+  structuredClone({ pages, loop, disabled, plugin_settings, screen });
 const isDirty = () => JSON.stringify(draft) !== JSON.stringify(draftOf(state));
 
 function accept(next) {
@@ -233,16 +233,16 @@ function showPreviewStatus() {
 }
 
 async function sendPreview() {
-  const { pages, disabled, plugin_settings } = draft;
+  const { pages, loop, disabled, plugin_settings } = draft;
   const body = { pages, disabled, plugin_settings };
-  const key = JSON.stringify(body);
+  const key = JSON.stringify({ loop, ...body });
   if (!frameReady || key === sentDraft) return;
   const run = ++previewRun;
   try {
     const resolved = await api("POST", "/api/admin/preview", body);
     if (run !== previewRun) return;
     // The sandboxed frame has no origin to name here.
-    frame.contentWindow.postMessage({ pages: resolved }, "*");
+    frame.contentWindow.postMessage({ pages: resolved, loop }, "*");
     sentDraft = key;
     previewError = "";
   } catch (error) {
@@ -592,6 +592,7 @@ function render() {
   $("config-error").hidden = !state.config_error;
   $("config-error").textContent = `설정 파일을 읽지 못해 기본 화면을 쓰고 있습니다.\n${state.config_error}`;
   $("screen-fields").replaceChildren(...screenFields());
+  $("loop").checked = draft.loop;
   $("page-list").replaceChildren(...draft.pages.map(pageCard));
   $("plugin-list").replaceChildren(
     ...state.plugins.map(pluginRow),
@@ -607,6 +608,11 @@ function render() {
 }
 
 // --- Actions -------------------------------------------------------------
+
+$("loop").onchange = () => {
+  draft.loop = $("loop").checked;
+  changed();
+};
 
 $("add-page").onclick = () => {
   draft.pages.push([]);

@@ -69,7 +69,7 @@ def test_removing_a_plugin_cleans_up_its_widgets_and_settings(board, tmp_path):
     phone = board.phone()
     state = phone.post("/api/admin/plugins", content=pack(tmp_path)).json()
     body = {
-        "revision": state["revision"], "disabled": ["extra"], "screen": None, "plugin_settings": {"extra": {}},
+        "revision": state["revision"], "loop": True, "disabled": ["extra"], "screen": None, "plugin_settings": {"extra": {}},
         "pages": [[{"plugin": "demo", "widget": "main"}, {"plugin": "extra", "widget": "main"}]],
     }
     assert phone.put("/api/admin/config", json=body).status_code == 200

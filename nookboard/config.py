@@ -33,6 +33,8 @@ class Placement(BaseModel):
 class Config(BaseModel):
     # None means "not arranged yet": every widget gets its own page.
     pages: list[list[Placement]] | None = None
+    # Swiping past the last page leads to the first one, and the other way round.
+    loop: bool = True
     disabled: list[str] = []
     plugin_settings: dict[str, dict[str, Any]] = {}
     # None means "never changed here": the system's own screen setup is left alone.

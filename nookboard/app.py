@@ -39,6 +39,7 @@ class Draft(BaseModel):
 
 class ConfigUpdate(Draft):
     revision: str
+    loop: bool
     screen: Screen | None
 
 
@@ -182,6 +183,7 @@ def create_app(
             "boot": f"{boot}-{reloads}",
             "revision": store.config.revision,
             "pages": layout(store.config, registry),
+            "loop": store.config.loop,
             "paired": bool(devices.items),
             "pairing": pairing.id,
         }
@@ -222,6 +224,7 @@ def create_app(
             "boot": boot,
             "revision": store.config.revision,
             "pages": effective_pages(store.config, registry),
+            "loop": store.config.loop,
             "disabled": store.config.disabled,
             "plugin_settings": store.config.plugin_settings,
             "screen": store.config.screen,

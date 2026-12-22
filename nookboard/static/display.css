@@ -21,6 +21,8 @@ body {
   scroll-snap-type: x mandatory;
   scrollbar-width: none;
 }
+/* Native scrolling stops at the last page, so the script handles sideways swipes itself. */
+#pages.loop { touch-action: pan-y; }
 .page {
   display: flex;
   flex: 0 0 100%;

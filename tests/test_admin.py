@@ -4,7 +4,7 @@ from conftest import SETTINGS, add_plugin
 def save(client, size=9, **changes):
     state = client.get("/api/admin/state").json()
     page = [{"plugin": "demo", "widget": "main", "settings": {"size": size}}]
-    body = {"revision": state["revision"], "pages": [page], "disabled": [], "plugin_settings": {}, "screen": None} | changes
+    body = {"revision": state["revision"], "pages": [page], "loop": True, "disabled": [], "plugin_settings": {}, "screen": None} | changes
     return client.put("/api/admin/config", json=body)
 
 
@@ -34,6 +34,14 @@ def test_stale_edit_does_not_overwrite_another_device(board):
 def test_disabled_plugin_is_hidden(board):
     assert save(board.phone(), disabled=["demo"]).status_code == 200
     assert board.pages() == []
+
+
+def test_loop_is_on_until_switched_off(board):
+    phone = board.phone()
+    assert board.display.get("/api/display/state").json()["loop"] is True
+    assert save(phone, loop=False).json()["loop"] is False
+    board.start()
+    assert board.display.get("/api/display/state").json()["loop"] is False
 
 
 def test_undo_restores_the_previous_config(board):

@@ -55,23 +55,56 @@ async function render(pages) {
 // Some touchscreens are set up to act as a mouse, which cannot swipe-scroll.
 // Jump a whole page at once: small SPI screens are too slow to animate it.
 const SWIPE_PX = 40;
-let dragStart = null;
-let swiped = false;
+// Resistive touchscreens lose a light finger for a moment, so a quick new press continues the same swipe.
+const REJOIN_MS = 150;
+let swipe = null;
+let loop = false;
+
+function setLoop(on) {
+  loop = Boolean(on);
+  root.classList.toggle("loop", loop);
+}
+
+function turnPage(step) {
+  const count = root.children.length;
+  let page = Math.round(root.scrollLeft / root.clientWidth) + step;
+  if (loop) page = (page + count) % count;
+  root.scrollTo({ left: page * root.clientWidth, behavior: "instant" });
+}
+
+function followSwipe(event) {
+  if (!swipe?.pressed) return;
+  const dx = event.clientX - swipe.x;
+  const dy = event.clientY - swipe.y;
+  if (swipe.turned || Math.abs(dx) < SWIPE_PX || Math.abs(dx) <= Math.abs(dy)) return;
+  swipe.turned = true;
+  turnPage(-Math.sign(dx));
+}
+
+function endSwipe(event) {
+  if (!swipe?.pressed) return;
+  swipe.pressed = false;
+  swipe.releasedAt = event.timeStamp;
+}
 
 root.addEventListener("pointerdown", (event) => {
-  swiped = false;
-  dragStart = event.pointerType === "mouse" ? event.clientX : null;
+  if (event.pointerType !== "mouse" && !loop) {
+    swipe = null; // The browser scrolls by itself.
+  } else if (swipe && event.timeStamp - swipe.releasedAt < REJOIN_MS) {
+    swipe.pressed = true;
+    followSwipe(event);
+  } else {
+    swipe = { x: event.clientX, y: event.clientY, pressed: true, turned: false, releasedAt: -Infinity };
+  }
 });
+window.addEventListener("pointermove", followSwipe);
 window.addEventListener("pointerup", (event) => {
-  if (dragStart === null) return;
-  const distance = event.clientX - dragStart;
-  dragStart = null;
-  if (Math.abs(distance) < SWIPE_PX) return;
-  swiped = true;
-  root.scrollBy({ left: -Math.sign(distance) * root.clientWidth, behavior: "instant" });
+  followSwipe(event);
+  endSwipe(event);
 });
+window.addEventListener("pointercancel", endSwipe);
 root.addEventListener("click", (event) => {
-  if (swiped) event.stopPropagation();
+  if (swipe?.turned) event.stopPropagation();
 }, true);
 
 if (!preview && location.hostname === "127.0.0.1") document.documentElement.classList.add("kiosk");
@@ -115,17 +148,30 @@ function hidePairing() {
 // Two taps in the top right corner open the panel from anywhere, whatever a widget does with them.
 const CORNER_PX = 72;
 const DOUBLE_TAP_MS = 600;
+const TAP_MOVE_PX = 20; // Moving further than this is a swipe, not a tap.
+let cornerPress = null;
 let lastTap = -Infinity;
 
 window.addEventListener("pointerdown", (event) => {
-  if (event.clientX < innerWidth - CORNER_PX || event.clientY > CORNER_PX) {
+  const inCorner = event.clientX >= innerWidth - CORNER_PX && event.clientY <= CORNER_PX;
+  cornerPress = inCorner ? event : null;
+  if (!inCorner) lastTap = -Infinity;
+}, true);
+window.addEventListener("pointerup", (event) => {
+  const press = cornerPress;
+  cornerPress = null;
+  if (!press) return;
+  if (Math.hypot(event.clientX - press.clientX, event.clientY - press.clientY) > TAP_MOVE_PX) {
     lastTap = -Infinity;
-  } else if (event.timeStamp - lastTap > DOUBLE_TAP_MS) {
-    lastTap = event.timeStamp;
+  } else if (press.timeStamp - lastTap > DOUBLE_TAP_MS) {
+    lastTap = press.timeStamp;
   } else {
     lastTap = -Infinity;
     if (pairingPanel.hidden) openPairing();
   }
+}, true);
+window.addEventListener("pointercancel", () => {
+  cornerPress = null;
 }, true);
 
 let boot = null;
@@ -139,6 +185,7 @@ async function poll() {
   if (boot && boot !== state.boot) return location.reload();
   if (revision !== state.revision) {
     await render(state.pages);
+    setLoop(state.loop);
     revision = state.revision;
   }
   if (!boot && !state.paired) await openPairing();
@@ -163,9 +210,10 @@ function followAdminPage() {
   let rendering = Promise.resolve();
   window.addEventListener("message", (event) => {
     if (event.source !== parent) return;
-    const { pages, page } = event.data;
+    const { pages, page, loop: looping } = event.data;
     rendering = rendering.then(async () => {
       if (pages) await render(pages);
+      if (looping !== undefined) setLoop(looping);
       if (page !== undefined) root.scrollTo({ left: page * root.clientWidth, behavior: "instant" });
     });
   });
