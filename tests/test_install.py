@@ -43,7 +43,55 @@ def test_installing_again_updates(board, tmp_path):
     phone.post("/api/admin/plugins", content=pack(tmp_path))
     state = phone.post("/api/admin/plugins", content=pack(tmp_path, version="0.2.0")).json()
     assert [p["version"] for p in state["plugins"]] == ["0.1.0", "0.2.0"]
-    assert [p.name for p in board.installed.iterdir()] == ["extra"]
+    assert state["installed"] == ["extra"] and len(board.pages()) == 2  # The version before is not a plugin of its own.
+
+
+def version(state):
+    return next(p["version"] for p in state["plugins"] if p["id"] == "extra"), state["previous"].get("extra")
+
+
+def test_going_back_swaps_the_last_two_versions(board, tmp_path):
+    phone = board.phone()
+    for number in ("1.0.0", "1.1.0", "1.2.0"):
+        state = phone.post("/api/admin/plugins", content=pack(tmp_path, version=number, code=f"# {number}")).json()
+    assert version(state) == ("1.2.0", "1.1.0")
+    code = board.installed / "extra/backend/main.py"
+    assert version(phone.post("/api/admin/plugins/extra/back").json()) == ("1.1.0", "1.2.0")
+    assert code.read_text() == "# 1.1.0"
+    assert version(phone.post("/api/admin/plugins/extra/back").json()) == ("1.2.0", "1.1.0")
+    assert code.read_text() == "# 1.2.0"
+    assert sorted(p.name for p in board.installed.iterdir()) == [".previous", "extra"]
+
+
+def test_installing_the_same_version_keeps_the_one_before(board, tmp_path):
+    phone = board.phone()
+    for number in ("1.0.0", "1.1.0", "1.1.0"):
+        state = phone.post("/api/admin/plugins", content=pack(tmp_path, version=number)).json()
+    assert version(state) == ("1.1.0", "1.0.0")
+
+
+def test_a_plugin_that_does_not_load_can_go_back_but_not_return(board, tmp_path):
+    phone = board.phone()
+    for number in ("1.0.0", "1.1.0"):
+        phone.post("/api/admin/plugins", content=pack(tmp_path, version=number))
+    (board.installed / "extra/manifest.json").write_text("{oops")
+    assert version(phone.post("/api/admin/plugins/extra/back").json()) == ("1.0.0", None)
+
+
+@pytest.mark.parametrize("name", ["demo", "gone", "extra", ".previous"])
+def test_going_back_needs_a_version_before(board, tmp_path, name):
+    phone = board.phone()
+    phone.post("/api/admin/plugins", content=pack(tmp_path))
+    assert phone.post(f"/api/admin/plugins/{name}/back").status_code == 409
+
+
+def test_removing_a_plugin_removes_the_version_before(board, tmp_path):
+    phone = board.phone()
+    for number in ("1.0.0", "1.1.0"):
+        phone.post("/api/admin/plugins", content=pack(tmp_path, version=number))
+    phone.delete("/api/admin/plugins/extra")
+    assert not list((board.installed / ".previous").iterdir())
+    assert version(phone.post("/api/admin/plugins", content=pack(tmp_path)).json()) == ("0.1.0", None)
 
 
 @pytest.mark.parametrize("change", [

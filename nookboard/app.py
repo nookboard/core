@@ -23,7 +23,7 @@ from .access import CODE_LIFETIME, Devices, Pairing, is_lan, is_local_name, is_l
 from .backends import Backend, Backends, Launch
 from .config import Config, ConfigStore, Placement
 from .device import DeviceControl, DeviceError, reachable
-from .install import MAX_UPLOAD, InstallError, install, installed, remove
+from .install import MAX_UPLOAD, InstallError, back, install, installed, previous_versions, remove
 from .local import HEADER, TOKEN
 from .native.board import EMPTY
 from .plugins import Registry, discover
@@ -304,16 +304,17 @@ def create_app(
 
     @app.post("/api/device/update")
     async def update_everything():
-        """All that needs no decision. New permissions are for the admin page, which explains them."""
+        """All that needs no decision, which new permissions do, and versions that someone went back from."""
         problems = []
         for plugin in updates_view()["plugins"]:
-            if not plugin["blocked"] and not plugin["new_permissions"]:
+            if not (plugin["blocked"] or plugin["new_permissions"] or plugin["returned"]):
                 try:
                     await plugin_store.install(plugin["id"], installed_dir, reserved())
                 except (StoreError, InstallError) as exc:
                     problems.append(f"{plugin['name']}: {exc}")
         rescan()
-        if updates_view()["core"]["version"]:
+        offered = updates_view()["core"]
+        if offered["version"] and not offered["returned"]:
             await launch()
         return updates_view() | {"problems": problems}
 
@@ -323,7 +324,7 @@ def create_app(
 
     @app.post("/api/admin/core/back", status_code=204)
     async def return_to_previous_core():
-        await launch(back=True)
+        await launch(to_previous=True)
 
     @app.get("/api/device/status")
     async def device_status():
@@ -406,6 +407,7 @@ def create_app(
             "backends": backend_status(),
             "secrets": vault.names(),
             "installed": installed(installed_dir),
+            "previous": previous_versions(installed_dir),
             "devices": [
                 d.model_dump(exclude={"token_hash"}) | {"current": d is request.state.device}
                 for d in devices.items
@@ -413,13 +415,13 @@ def create_app(
         }
 
     def updates_view() -> dict[str, Any]:
-        return updates.view(registry, installed(installed_dir))
+        return updates.view(registry, installed(installed_dir), previous_versions(installed_dir))
 
-    async def launch(back: bool = False) -> None:
+    async def launch(to_previous: bool = False) -> None:
         if not core.runs_here:
             raise HTTPException(409, "개발 폴더에서 실행 중이라 업데이트할 수 없습니다")
         try:
-            await asyncio.to_thread(core.launch, back)
+            await asyncio.to_thread(core.launch, to_previous)
         except UpdateError as exc:
             raise HTTPException(409, str(exc)) from None
 
@@ -535,6 +537,15 @@ def create_app(
             raise HTTPException(502, str(exc)) from None
         except InstallError as exc:
             raise HTTPException(422, str(exc)) from None
+        rescan()
+        return await admin_view(request)
+
+    @app.post("/api/admin/plugins/{plugin_id}/back")
+    async def return_to_previous_plugin(plugin_id: str, request: Request):
+        try:
+            back(installed_dir, plugin_id)
+        except InstallError as exc:
+            raise HTTPException(409, str(exc)) from None
         rescan()
         return await admin_view(request)
 

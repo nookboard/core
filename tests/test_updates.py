@@ -88,6 +88,23 @@ def test_screen_updates_all_that_needs_no_decision(updatable):
     assert updatable.core.launched == ["update"]
 
 
+def test_version_that_someone_went_back_from_is_not_installed_with_all_others(updatable):
+    phone = updatable.phone()
+    check(phone)
+    phone.post("/api/admin/store/clock")
+    phone.post("/api/admin/plugins/clock/back")
+    updatable.core.previous = updatable.path / "99.0.0"
+    updates = updatable.display.post("/api/device/update").json()
+    clock = next(p for p in updates["plugins"] if p["id"] == "clock")
+    assert (clock["current"], clock["returned"], updates["core"]["returned"]) == ("1.0.0", True, True)
+    assert updatable.core.launched == []
+
+    publish(updatable, ("clock", "1.11.0"))
+    offer_core(updatable, "99.0.1")
+    updates = check(phone)
+    assert not updates["plugins"][0]["returned"] and not updates["core"]["returned"]
+
+
 def test_screen_leaves_the_core_alone_without_a_newer_version(updatable):
     offer_core(updatable, __version__)
     check(updatable.display, "device")

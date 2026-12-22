@@ -58,7 +58,7 @@ class Updates:
                 log.warning("checking for updates failed: %s", self.error)
             await asyncio.sleep(RETRY_AFTER if self.error else CHECK_EVERY)
 
-    def plugins(self, registry: Registry, installed: list[str]) -> list[dict[str, Any]]:
+    def plugins(self, registry: Registry, installed: list[str], previous: dict[str, str]) -> list[dict[str, Any]]:
         """Newer versions of installed plugins, also those that cannot be installed yet."""
         found = []
         for offered in self.store.listed:
@@ -70,12 +70,13 @@ class Updates:
                     "name": offered.name,
                     "current": plugin.manifest.version,
                     "version": offered.version,
+                    "returned": previous.get(offered.id) == offered.version,  # Someone went back from it.
                     "blocked": None if supported else offered.blocked,
                     "new_permissions": sorted(_granted(offered) - _granted(plugin.manifest)) if supported else [],
                 })
         return found
 
-    def view(self, registry: Registry, installed: list[str]) -> dict[str, Any]:
+    def view(self, registry: Registry, installed: list[str], previous_plugins: dict[str, str]) -> dict[str, Any]:
         release, previous = self._release, self.core.previous
         offered = release if release and newer(release.version, __version__) else None
         return {
@@ -87,7 +88,8 @@ class Updates:
                 "version": offered and offered.version,
                 "notes": offered and offered.notes,
                 "previous": previous and previous.name,
+                "returned": bool(offered and previous and previous.name == offered.version),
                 "progress": self.core.progress(),
             },
-            "plugins": self.plugins(registry, installed),
+            "plugins": self.plugins(registry, installed, previous_plugins),
         }

@@ -134,15 +134,19 @@ def qr_code(modules: list[str], size: int) -> Gtk.DrawingArea:
 
 def updatable(found: dict[str, Any]) -> list[str]:
     """The names of what can be updated here, without a decision that needs the admin page."""
-    core = ["Nookboard"] if found["core"]["version"] else []
-    return core + [p["name"] for p in found["plugins"] if not p["blocked"] and not p["new_permissions"]]
+    core = ["Nookboard"] if found["core"]["version"] and not found["core"]["returned"] else []
+    return core + [
+        p["name"] for p in found["plugins"] if not (p["blocked"] or p["new_permissions"] or p["returned"])
+    ]
 
 
 def update_lines(found: dict[str, Any]) -> list[str]:
-    core = found["core"]
+    core, returned = found["core"], " (되돌렸던 버전)"
     lines = [f"Nookboard {core['current']}" + (f" → {core['version']}" if core["version"] else "")]
+    lines[0] += returned if core["returned"] else ""
     for plugin in found["plugins"]:
         why = " (새 코어 필요)" if plugin["blocked"] else " (웹에서 권한 확인)" if plugin["new_permissions"] else ""
+        why = why or (returned if plugin["returned"] else "")
         lines.append(f"{plugin['name']} {plugin['current']} → {plugin['version']}{why}")
     lines += found.get("problems", [])
     if core["progress"] and core["progress"]["state"] == "failed":

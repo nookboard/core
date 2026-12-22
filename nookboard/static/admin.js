@@ -637,6 +637,16 @@ function removeButton(id, name) {
   }), { className: "danger", title: `${name} 제거` });
 }
 
+function backButton(id, name) {
+  const version = state.previous[id];
+  return version ? [button(`${version} 버전으로 바꾸기`, guarded(async () => {
+    requireSaved();
+    if (!confirm(`${name} 플러그인을 바로 전에 쓰던 ${version} 버전으로 바꿀까요? 설정은 그대로 둡니다.`)) return;
+    accept(await api("POST", `/api/admin/plugins/${encodeURIComponent(id)}/back`));
+    toast(`${name} 플러그인을 ${version} 버전으로 바꿨습니다`);
+  }), { title: `${name} ${version} 버전으로 바꾸기` })] : [];
+}
+
 // Installing and removing replace the whole state, which would drop unsaved edits.
 function requireSaved() {
   if (isDirty()) throw new Error("바꾼 설정을 먼저 저장하거나 취소하세요");
@@ -727,7 +737,7 @@ let watching = false;
 
 const updating = () => state.updates.core.progress?.state === "running";
 
-function coreCard({ current, managed, version, notes, previous, progress }) {
+function coreCard({ current, managed, version, notes, previous, returned, progress }) {
   const start = (path, text, question) => button(text, guarded(async () => {
     requireSaved();
     if (!confirm(question)) return;
@@ -741,6 +751,7 @@ function coreCard({ current, managed, version, notes, previous, progress }) {
   ];
   if (!managed) lines.push(h("p", { className: "hint", textContent: "개발 폴더에서 실행 중이라 여기서 업데이트할 수 없습니다" }));
   if (notes) lines.push(h("p", { className: "notes", textContent: notes }));
+  if (returned) lines.push(h("p", { className: "hint", textContent: RETURNED }));
   if (progress && progress.state !== "done") {
     lines.push(h("p", { className: progress.state === "failed" ? "hint warning" : "hint", textContent: progress.message }));
   }
@@ -751,6 +762,8 @@ function coreCard({ current, managed, version, notes, previous, progress }) {
   return h("li", { className: "app" }, ...lines);
 }
 
+const RETURNED = "이 버전에서 되돌렸습니다. 다시 설치하려면 업데이트를 누르세요";
+
 function permissionNotice({ new_permissions: added }) {
   return added.length ? [h("p", { className: "hint warning", textContent: `새 권한: ${added.map((name) => PERMISSIONS[name] ?? name).join(", ")}` })] : [];
 }
@@ -760,12 +773,12 @@ function pluginUpdateCard(plugin) {
     h("h3", { textContent: plugin.name }),
     h("p", { className: "hint", textContent: `${plugin.current} → ${plugin.version}` }),
     ...(plugin.blocked ? [blockedNotice(plugin)]
-      : [...permissionNotice(plugin), h("div", { className: "actions" }, installButton(plugin, "업데이트"))]));
+      : [...(plugin.returned ? [h("p", { className: "hint", textContent: RETURNED })] : []), ...permissionNotice(plugin), h("div", { className: "actions" }, installButton(plugin, "업데이트"))]));
 }
 
 function renderUpdates() {
   const { core, plugins, checked, error } = state.updates;
-  const count = plugins.filter((plugin) => !plugin.blocked).length + (core.version ? 1 : 0);
+  const count = plugins.filter((plugin) => !plugin.blocked && !plugin.returned).length + (core.version && !core.returned ? 1 : 0);
   $("update-count").textContent = count;
   $("update-count").ariaLabel = `${count}개`;
   $("update-count").hidden = !count;
@@ -902,6 +915,7 @@ function pluginRow(plugin) {
   const more = [
     ...sharedFields(plugin),
     h("div", { className: "row about" }, h("span", { className: "hint grow", textContent: `버전 ${plugin.version}` }),
+      ...backButton(plugin.id, plugin.name),
       ...(state.installed.includes(plugin.id) ? [removeButton(plugin.id, plugin.name)] : [])),
   ];
   return h("li", { className: "app" },
@@ -937,6 +951,7 @@ function render() {
     ...state.plugins.map(pluginRow),
     ...Object.entries(state.plugin_errors).map(([id, error]) =>
       h("li", { className: "app" }, h("div", { className: "row" }, h("h3", { className: "grow", textContent: id }),
+        ...backButton(id, id),
         ...(state.installed.includes(id) ? [removeButton(id, id)] : [])),
       h("p", { className: "hint warning", textContent: error }))),
   );

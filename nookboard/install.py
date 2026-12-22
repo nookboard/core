@@ -11,6 +11,7 @@ from .plugins import Manifest, load
 MAX_UPLOAD = 5 * 2**20
 MAX_UNPACKED = 20 * 2**20
 MAX_FILES = 500
+PREVIOUS = ".previous"  # Next to the plugins: the version before, for each one that was updated.
 
 
 class InstallError(Exception):
@@ -54,11 +55,47 @@ def install(
             raise InstallError(f"설치할 수 없는 플러그인입니다: {exc}") from None
         if manifest.id in reserved:
             raise InstallError(f"{manifest.id}는 개발 폴더의 플러그인이라 바꿀 수 없습니다")
-        folder = target / manifest.id
-        if folder.exists():
-            folder.rename(Path(tmp, "old"))
-        new.rename(folder)
+        _replace(target, manifest, new, Path(tmp))
     return manifest
+
+
+def _version(folder: Path) -> str | None:
+    """None also for a plugin that this core cannot run."""
+    try:
+        return load(folder).version
+    except (OSError, ValueError):
+        return None
+
+
+def _replace(target: Path, manifest: Manifest, new: Path, tmp: Path) -> None:
+    """Put a version in place, and keep the one it replaces."""
+    folder, previous = target / manifest.id, target / PREVIOUS / manifest.id
+    if folder.exists():
+        # Installing the same version again must not push out the one before.
+        if _version(folder) in (None, manifest.version):
+            folder.rename(tmp / "old")
+        else:
+            previous.parent.mkdir(exist_ok=True)
+            if previous.exists():
+                previous.rename(tmp / "older")
+            folder.rename(previous)
+    new.rename(folder)
+
+
+def previous_versions(target: Path) -> dict[str, str]:
+    """The versions that installed plugins can go back to."""
+    found = {plugin_id: _version(target / PREVIOUS / plugin_id) for plugin_id in installed(target)}
+    return {plugin_id: version for plugin_id, version in found.items() if version}
+
+
+def back(target: Path, plugin_id: str) -> None:
+    """Swap a plugin with the version before, so that this can be undone the same way."""
+    if plugin_id not in previous_versions(target):
+        raise InstallError("되돌릴 이전 버전이 없습니다")
+    with tempfile.TemporaryDirectory(prefix=".install-", dir=target) as tmp:
+        new = Path(tmp, "new")
+        (target / PREVIOUS / plugin_id).rename(new)
+        _replace(target, load(new), new, Path(tmp))
 
 
 def installed(target: Path) -> list[str]:
@@ -71,4 +108,5 @@ def remove(target: Path, plugin_id: str) -> bool:
     if plugin_id not in installed(target):
         return False
     shutil.rmtree(target / plugin_id)
+    shutil.rmtree(target / PREVIOUS / plugin_id, ignore_errors=True)
     return True
