@@ -475,6 +475,14 @@ def create_app(
     async def admin_backends():
         return backend_status()
 
+    @app.get("/api/admin/plugins/{plugin_id}/choices/{name}")
+    async def choices(plugin_id: str, name: str):
+        """What a setting with a search can be. Only files that the manifest names."""
+        plugin = registry.plugins.get(plugin_id)
+        if plugin is None or name not in plugin.manifest.choices:
+            raise HTTPException(404, "선택지가 없습니다")
+        return FileResponse(plugin.path / name, media_type="application/json")
+
     @app.put("/api/admin/config")
     async def save_config(body: ConfigUpdate, request: Request):
         async with changing:

@@ -1,6 +1,7 @@
 """Plugin manifests and discovery."""
 
 import logging
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -29,6 +30,14 @@ def with_fonts(schema: dict[str, Any]) -> dict[str, Any]:
     return schema | {"properties": props} if props else schema
 
 
+def check_choices(schema: dict[str, Any]) -> None:
+    """A {"format": "search"} setting names the file with its choices, which would be too long for the manifest."""
+    for key, spec in schema.get("properties", {}).items():
+        if isinstance(spec, dict) and spec.get("format") == "search":
+            if spec.get("type") != "string" or not re.fullmatch(r"[A-Za-z0-9_-]+\.json", str(spec.get("choices"))):
+                raise ValueError(f"setting {key!r} needs the type string, and a .json file as choices")
+
+
 class Configurable(BaseModel):
     """Something with settings, described by a JSON Schema."""
 
@@ -43,6 +52,7 @@ class Configurable(BaseModel):
             Draft202012Validator.check_schema(schema)
         except SchemaError as exc:
             raise ValueError(f"invalid settings schema: {exc.message}") from None
+        check_choices(schema)
         return with_fonts(schema)
 
     def defaults(self) -> dict[str, Any]:
@@ -122,8 +132,14 @@ class Manifest(About, Configurable):
 
     @property
     def entry(self) -> str:
-        """The one file that must exist for this plugin to work."""
+        """The program that is run."""
         return f"backend/{self.backend.entry}"
+
+    @property
+    def choices(self) -> set[str]:
+        """The files that settings with a search take their choices from."""
+        specs = [spec for part in (self, *self.widgets) for spec in part.settings.get("properties", {}).values()]
+        return {spec["choices"] for spec in specs if isinstance(spec, dict) and spec.get("format") == "search"}
 
 
 @dataclass
@@ -158,8 +174,9 @@ def read_manifest(data: bytes) -> Manifest:
 
 def load(folder: Path) -> Manifest:
     manifest = read_manifest((folder / "manifest.json").read_bytes())
-    if not (folder / manifest.entry).is_file():
-        raise ValueError(f"missing {manifest.entry}")
+    for name in (manifest.entry, *sorted(manifest.choices)):
+        if not (folder / name).is_file():
+            raise ValueError(f"missing {name}")
     return manifest
 
 

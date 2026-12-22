@@ -406,7 +406,140 @@ function fold(key, title, children, open = false) {
   return el;
 }
 
-function field(key, spec, required, settings) {
+// --- Settings with a search ----------------------------------------------
+
+const MAX_FOUND = 50;
+const choiceFiles = new Map(); // Long lists, loaded once for each version of a plugin.
+
+function loadChoices(plugin, file) {
+  const key = `${plugin.id} ${plugin.version} ${file}`;
+  if (!choiceFiles.has(key)) {
+    const path = `/api/admin/plugins/${encodeURIComponent(plugin.id)}/choices/${encodeURIComponent(file)}`;
+    const loading = api("GET", path).then((all) => all.map((one) => ({ ...one, text: searchable(Object.values(one).join(" ")) })));
+    loading.catch(() => choiceFiles.delete(key)); // Try again next time.
+    choiceFiles.set(key, loading);
+  }
+  return choiceFiles.get(key);
+}
+
+const searchable = (text) => text.toLowerCase().replace(/\s+/g, "");
+
+function findChoices(all, query) {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const start = searchable(query);
+  const found = all.filter((one) => words.every((word) => one.text.includes(word)));
+  const first = (one) => searchable(one.title).startsWith(start);
+  return [...found.filter(first), ...found.filter((one) => !first(one))];
+}
+
+let searchCount = 0;
+
+/** A text field that suggests choices. Only picking one changes the setting, not every typed letter. */
+function searchField(label, spec, value, plugin, set) {
+  const id = `search-${++searchCount}`;
+  const input = h("input", { type: "text", id, autocomplete: "off", placeholder: "이름으로 검색" });
+  const list = h("ul", { id: `${id}-list`, className: "found", hidden: true });
+  const chosen = h("p", { className: "hint", hidden: true });
+  const status = h("p", { className: "hint", hidden: true });
+  status.setAttribute("role", "status");
+  list.setAttribute("role", "listbox");
+  list.setAttribute("aria-label", label);
+  for (const [name, text] of [["role", "combobox"], ["aria-autocomplete", "list"], ["aria-controls", list.id]]) {
+    input.setAttribute(name, text);
+  }
+  if (spec.maxLength !== undefined) input.maxLength = Math.max(spec.maxLength, 40); // Names may be longer than values.
+  let all = [];
+  let active = -1;
+
+  const say = (el, text) => {
+    el.textContent = text;
+    el.hidden = !text;
+  };
+  const mark = (index) => {
+    active = index;
+    [...list.children].forEach((el, i) => el.setAttribute("aria-selected", i === index));
+    if (index < 0) return input.removeAttribute("aria-activedescendant");
+    input.setAttribute("aria-activedescendant", list.children[index].id);
+    list.children[index].scrollIntoView({ block: "nearest" });
+  };
+  const close = () => {
+    list.hidden = true;
+    say(status, "");
+    mark(-1);
+    input.setAttribute("aria-expanded", false);
+  };
+  const showChosen = () => {
+    const one = all.find((other) => other.const === value);
+    input.value = one?.title ?? value;
+    say(chosen, one?.description ?? "");
+  };
+  const pick = (next) => {
+    const same = next === value;
+    value = next;
+    showChosen();
+    close();
+    if (!same) set(value);
+  };
+  const option = (title, description, next, index) => {
+    const el = h("li", { id: `${list.id}-${index}`, onclick: () => pick(next) }, h("span", { textContent: title }));
+    if (description) el.append(h("span", { className: "hint", textContent: description }));
+    el.setAttribute("role", "option");
+    el.onpointerdown = (event) => event.preventDefault(); // Keep the focus, or the list would close before the click.
+    return el;
+  };
+  const search = (event) => {
+    const query = input.value.trim();
+    say(chosen, ""); // It describes the old choice.
+    if (!query) return close();
+    const found = findChoices(all, query);
+    // Halfway through a Korean syllable nothing may match, although the finished one will.
+    if (!found.length && event?.isComposing) return;
+    const allowed = query.length <= (spec.maxLength ?? Infinity);
+    list.replaceChildren(...(found.length
+      ? found.slice(0, MAX_FOUND).map((one, i) => option(one.title, one.description, one.const, i))
+      : allowed ? [option(`"${query}" 그대로 쓰기`, "", query, 0)] : []));
+    list.hidden = !list.children.length;
+    input.setAttribute("aria-expanded", !list.hidden);
+    mark(-1);
+    list.scrollTop = 0;
+    if (!found.length) say(status, "검색 결과가 없습니다");
+    else say(status, found.length > MAX_FOUND ? `${found.length}개 중 ${MAX_FOUND}개만 보입니다. 더 자세히 입력하세요` : `${found.length}개`);
+  };
+
+  close();
+  input.value = value;
+  input.oninput = search;
+  input.onfocus = () => input.select();
+  input.onblur = () => {
+    if (!input.value.trim() && value) pick("");
+    else showChosen();
+    close();
+  };
+  input.onkeydown = (event) => {
+    if (event.isComposing) return;
+    const count = list.hidden ? 0 : list.children.length;
+    if (event.key === "Escape" && count) {
+      showChosen();
+      close();
+    } else if (event.key === "Enter" && count) {
+      list.children[Math.max(active, 0)].click();
+    } else if ((event.key === "ArrowDown" || event.key === "ArrowUp") && count) {
+      const step = event.key === "ArrowDown" ? 1 : -1;
+      mark(active < 0 && step < 0 ? count - 1 : (active + step + count) % count);
+    } else return;
+    event.preventDefault();
+  };
+  loadChoices(plugin, spec.choices).then((loaded) => {
+    all = loaded;
+    if (document.activeElement === input) search();
+    else showChosen();
+  }).catch(() => say(chosen, "검색 목록을 불러오지 못했습니다. 값을 직접 입력할 수 있습니다"));
+
+  const wrapper = h("div", { className: "field" }, h("label", { htmlFor: id, textContent: label }), input, status, list, chosen);
+  return spec.description ? h("div", {}, wrapper, h("p", { className: "hint", textContent: spec.description })) : wrapper;
+}
+
+function field(key, spec, required, settings, plugin) {
   const value = settings[key] ?? spec.default;
   const label = spec.title ?? key;
   const set = (next) => {
@@ -414,6 +547,7 @@ function field(key, spec, required, settings) {
     else settings[key] = next;
     changed();
   };
+  if (spec.format === "search") return searchField(label, spec, value ?? "", plugin, set);
 
   let input;
   const options = spec.oneOf?.map((option) => [option.const, option.title ?? option.const])
@@ -445,9 +579,9 @@ function field(key, spec, required, settings) {
   return h("div", {}, wrapper, h("p", { className: "hint", textContent: spec.description }));
 }
 
-function schemaFields(schema, settings) {
+function schemaFields(schema, settings, plugin) {
   const required = schema.required ?? [];
-  return Object.entries(schema.properties ?? {}).map(([key, spec]) => field(key, spec, required.includes(key), settings));
+  return Object.entries(schema.properties ?? {}).map(([key, spec]) => field(key, spec, required.includes(key), settings, plugin));
 }
 
 // Fonts are rarely changed and take much room, so they are folded away.
@@ -455,7 +589,7 @@ function widgetFields(widget, item, key) {
   const { properties = {}, required } = widget.settings;
   const pick = (fonts) => {
     const some = Object.entries(properties).filter(([, spec]) => (spec.format === "font") === fonts);
-    return schemaFields({ properties: Object.fromEntries(some), required }, item.settings);
+    return schemaFields({ properties: Object.fromEntries(some), required }, item.settings, pluginById(item.plugin));
   };
   const fonts = pick(true);
   return [...pick(false), ...(fonts.length ? [fold(`fonts ${key}`, "글꼴", fonts)] : [])];
@@ -464,7 +598,7 @@ function widgetFields(widget, item, key) {
 /** The settings and secrets that all widgets of a plugin share. */
 function sharedFields(plugin) {
   return [
-    ...schemaFields(plugin.settings, draft.plugin_settings[plugin.id]),
+    ...schemaFields(plugin.settings, draft.plugin_settings[plugin.id], plugin),
     ...Object.entries(plugin.secrets).map(([name, spec]) => secretField(plugin, name, spec)),
   ];
 }

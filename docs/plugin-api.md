@@ -76,6 +76,23 @@ clock/
 "titleFont": { "type": "string", "format": "font", "title": "제목 글꼴", "default": "display" }
 ```
 
+### 검색해서 고르기
+
+선택지가 수백 개가 넘으면 `"format": "search"`를 씁니다. 관리 화면에 검색창이 나오고, 고른 선택지의 `const`가 설정값이 됩니다.
+선택지는 `manifest.json` 옆의 JSON 파일에 배열로 적습니다. 파일 이름에는 영문자, 숫자, `-`, `_`만 쓸 수 있습니다.
+
+```json
+"stop": { "type": "string", "format": "search", "choices": "stops.json", "title": "정류장", "default": "" }
+```
+
+```json
+[{ "const": "540027", "title": "교보생명", "description": "다음 안동초등학교 · 540027" }]
+```
+
+- `const`는 문자열입니다. `description`은 선택 사항이며, 이름이 같은 선택지를 구분할 때 씁니다. 세 값 모두 검색됩니다.
+- 목록에 없는 값도 사용자가 직접 입력할 수 있으므로 백엔드에서 확인하세요.
+- 코어 0.6.0부터 지원합니다. 예전 코어에서는 일반 입력칸으로 나오므로 `core`를 적지 않아도 됩니다.
+
 ## 백엔드
 
 위젯이 화면에 하나라도 있으면 코어가 실행하고, 죽으면 다시 실행합니다. 이유와 자세한 규칙은 [설계 문서](plugin-backend.md)에 있습니다.
