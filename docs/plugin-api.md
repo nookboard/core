@@ -39,6 +39,37 @@ clock/
 
 크기는 `cqi` 단위로 지정하면 위젯이 차지한 너비에 맞춰집니다. 색상은 `--nb-bg`, `--nb-fg`, `--nb-muted` CSS 변수를 사용합니다.
 
+글꼴은 코어가 제공합니다. 따로 정하지 않으면 본문 글꼴이 적용되고, 바꾸려면 `font-family: var(--nb-font-mono)`처럼
+아래 변수를 쓰세요. 글꼴 이름을 직접 쓰거나 글꼴 파일을 플러그인에 넣지 마세요.
+
+| 변수 | 용도 | 현재 글꼴 | 굵기 |
+|---|---|---|---|
+| `--nb-font-body` | 본문, 기본값 | Pretendard | 100–900 |
+| `--nb-font-sans` | 본문 대안 | Noto Sans KR | 100–900 |
+| `--nb-font-square` | 반듯한 제목, 본문 | 나눔스퀘어 | 300, 400, 700, 800 |
+| `--nb-font-mono` | 코드, 로그 | D2Coding | 400, 700 |
+| `--nb-font-tech` | 단단한 느낌의 본문 | IBM Plex Sans KR | 400, 500, 700 |
+| `--nb-font-soft` | 부드러운 느낌 | 고운돋움 | 400 |
+| `--nb-font-display` | 큰 제목 | 검은고딕 | 400 |
+| `--nb-font-serif` | 명조 | 나눔명조 | 400, 700, 800 |
+
+글꼴에 없는 글자는 Noto Sans KR로, 없는 굵기는 가장 가까운 굵기로 표시됩니다.
+
+### 사용자가 글꼴을 고르게 하기
+
+설정에 `"format": "font"`를 넣으면 관리 화면에 글꼴 선택 상자가 나옵니다. 목록은 코어가 채우므로 코어에 글꼴이 추가되면
+플러그인을 고치지 않아도 선택지가 늘어납니다. 부분마다 설정을 하나씩 두면 글꼴을 따로 고를 수 있습니다.
+
+```json
+"titleFont": { "type": "string", "format": "font", "title": "제목 글꼴", "default": "display" }
+```
+
+값은 변수 이름의 끝부분(`body`, `mono` 등)입니다. `default`를 생략하면 `body`입니다.
+
+```js
+title.style.fontFamily = `var(--nb-font-${this.settings.titleFont})`;
+```
+
 위젯은 모두 한 페이지에서 실행되며 서로 격리되지 않습니다. 신뢰하는 플러그인만 설치하세요.
 
 관리 화면의 미리보기는 같은 위젯을 격리된 프레임에서 실행합니다. 그 안에서는 쿠키와 `localStorage`를 쓸 수 없으니

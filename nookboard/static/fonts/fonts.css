@@ -1,0 +1,30 @@
+/* Fonts for the display and every plugin. A file is only fetched once a page uses its family.
+   Plugins use the variables below, never the family names, so a font can be replaced here.
+   The choices plugins offer in their settings are listed in fonts.py. */
+:root {
+  --nb-font-body: "Pretendard", "Noto Sans KR", system-ui, sans-serif;
+  --nb-font-sans: "Noto Sans KR", system-ui, sans-serif;
+  --nb-font-square: "NanumSquare", "Noto Sans KR", sans-serif;
+  --nb-font-mono: "D2Coding", "Noto Sans KR", monospace;
+  --nb-font-tech: "IBM Plex Sans KR", "Noto Sans KR", sans-serif;
+  --nb-font-soft: "Gowun Dodum", "Noto Sans KR", sans-serif;
+  --nb-font-display: "Black Han Sans", "Noto Sans KR", sans-serif;
+  --nb-font-serif: "Nanum Myeongjo", "Noto Sans KR", serif;
+}
+@font-face { font-family: "Pretendard"; font-weight: 45 920; font-display: swap; src: url("PretendardVariable.woff2") format("woff2"); }
+@font-face { font-family: "Noto Sans KR"; font-weight: 100 900; font-display: swap; src: url("NotoSansKR.woff2") format("woff2"); }
+@font-face { font-family: "D2Coding"; font-weight: 400; font-display: swap; src: url("D2Coding-Regular.woff2") format("woff2"); }
+@font-face { font-family: "D2Coding"; font-weight: 700; font-display: swap; src: url("D2Coding-Bold.woff2") format("woff2"); }
+@font-face { font-family: "IBM Plex Sans KR"; font-weight: 400; font-display: swap; src: url("IBMPlexSansKR-Regular.woff2") format("woff2"); }
+@font-face { font-family: "IBM Plex Sans KR"; font-weight: 500; font-display: swap; src: url("IBMPlexSansKR-Medium.woff2") format("woff2"); }
+@font-face { font-family: "IBM Plex Sans KR"; font-weight: 700; font-display: swap; src: url("IBMPlexSansKR-Bold.woff2") format("woff2"); }
+@font-face { font-family: "Gowun Dodum"; font-weight: 400; font-display: swap; src: url("GowunDodum-Regular.woff2") format("woff2"); }
+@font-face { font-family: "Black Han Sans"; font-weight: 400; font-display: swap; src: url("BlackHanSans-Regular.woff2") format("woff2"); }
+@font-face { font-family: "Nanum Myeongjo"; font-weight: 400; font-display: swap; src: url("NanumMyeongjo-Regular.woff2") format("woff2"); }
+@font-face { font-family: "Nanum Myeongjo"; font-weight: 700; font-display: swap; src: url("NanumMyeongjo-Bold.woff2") format("woff2"); }
+@font-face { font-family: "Nanum Myeongjo"; font-weight: 800; font-display: swap; src: url("NanumMyeongjo-ExtraBold.woff2") format("woff2"); }
+/* Built from the "ac" files of NanumSquare: the others have blank glyphs, which would hide the fallback. */
+@font-face { font-family: "NanumSquare"; font-weight: 300; font-display: swap; src: url("NanumSquare-Light.woff2") format("woff2"); }
+@font-face { font-family: "NanumSquare"; font-weight: 400; font-display: swap; src: url("NanumSquare-Regular.woff2") format("woff2"); }
+@font-face { font-family: "NanumSquare"; font-weight: 700; font-display: swap; src: url("NanumSquare-Bold.woff2") format("woff2"); }
+@font-face { font-family: "NanumSquare"; font-weight: 800; font-display: swap; src: url("NanumSquare-ExtraBold.woff2") format("woff2"); }

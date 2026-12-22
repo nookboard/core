@@ -11,7 +11,8 @@ html, body { height: 100%; margin: 0; }
 body {
   background: var(--nb-bg);
   color: var(--nb-fg);
-  font-family: system-ui, "Noto Sans CJK KR", sans-serif;
+  font-family: var(--nb-font-body);
+  font-synthesis-weight: none; /* Fake bold smears fonts that have a single weight. */
 }
 #pages {
   display: flex;

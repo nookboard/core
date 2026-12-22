@@ -8,10 +8,24 @@ from typing import Any, Literal
 from jsonschema import Draft202012Validator, SchemaError
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from .fonts import FONTS
+
 log = logging.getLogger(__name__)
 
 # Also used in URLs and custom element names.
 Id = Field(pattern=r"^[a-z][a-z0-9-]*$")
+
+
+def with_fonts(schema: dict[str, Any]) -> dict[str, Any]:
+    """Turn every {"format": "font"} setting into a choice between the core's fonts."""
+    choices = [{"const": id, "title": name} for id, name in FONTS.items()]
+    props = dict(schema.get("properties", {}))
+    for key, spec in props.items():
+        if isinstance(spec, dict) and spec.get("format") == "font":
+            props[key] = {"default": "body"} | spec | {"type": "string", "oneOf": choices}
+            if props[key]["default"] not in FONTS:
+                raise ValueError(f"unknown font {props[key]['default']!r} in setting {key!r}")
+    return schema | {"properties": props} if props else schema
 
 
 class Configurable(BaseModel):
@@ -28,7 +42,7 @@ class Configurable(BaseModel):
             Draft202012Validator.check_schema(schema)
         except SchemaError as exc:
             raise ValueError(f"invalid settings schema: {exc.message}") from None
-        return schema
+        return with_fonts(schema)
 
     def defaults(self) -> dict[str, Any]:
         props = self.settings.get("properties", {})
