@@ -9,6 +9,31 @@ const root = document.getElementById("pages");
 const offline = document.getElementById("offline");
 const pairingPanel = document.getElementById("pairing");
 
+// What each plugin's backend said last, and the widgets now on the page.
+const backends = new Map();
+let shown = [];
+
+/** A plugin without a backend leaves the property undefined. */
+function giveBackend({ plugin, el }) {
+  try {
+    el.backend = backends.get(plugin)?.value;
+  } catch (error) {
+    console.error(plugin, error); // One broken widget must not stop the others.
+  }
+}
+
+function updateBackends(views) {
+  for (const [plugin, { version, age, status, state, error }] of Object.entries(views)) {
+    if (backends.get(plugin)?.version === version) continue;
+    const updatedAt = age === null ? null : Date.now() - age * 1000;
+    backends.set(plugin, { version, value: { status, state, error, updatedAt } });
+    for (const widget of shown.filter((other) => other.plugin === plugin)) {
+      giveBackend(widget);
+      widget.el.dispatchEvent(new Event("nb-backend"));
+    }
+  }
+}
+
 async function createWidget(item) {
   const label = `${item.plugin}/${item.widget}`;
   if (item.error) return element("p", "message", `${label}: ${item.error}`);
@@ -37,13 +62,21 @@ function emptyPage() {
 
 async function render(pages) {
   const sections = [];
+  const created = [];
   for (const page of pages) {
     const section = element("section", "page");
-    for (const item of page) section.append(await createWidget(item));
+    for (const item of page) {
+      const el = await createWidget(item);
+      created.push({ plugin: item.plugin, el });
+      section.append(el);
+    }
     sections.push(section);
   }
   const position = root.scrollLeft;
   if (!sections.length) sections.push(emptyPage());
+  // Only now, as a backend may have reported while the widgets were loading.
+  created.forEach(giveBackend);
+  shown = created;
   root.replaceChildren(...sections);
   root.scrollTo({ left: position, behavior: "instant" });
 }
@@ -192,6 +225,7 @@ async function poll() {
   const state = await response.json();
   // A new boot id means a server restart or a reload request, so fetch fresh code too.
   if (boot && boot !== state.boot) return location.reload();
+  updateBackends(state.backends);
   if (revision !== state.revision) {
     await render(state.pages);
     setLoop(state.loop);
@@ -215,7 +249,17 @@ async function pollForever() {
   }
 }
 
-function followAdminPage() {
+async function pollPreviewBackends() {
+  try {
+    const response = await fetch(`${base}/backends`);
+    if (response.ok) updateBackends(await response.json());
+  } catch (error) {
+    console.error(error); // The admin page itself reports a lost connection.
+  }
+  setTimeout(pollPreviewBackends, POLL_MS);
+}
+
+async function followAdminPage() {
   let rendering = Promise.resolve();
   window.addEventListener("message", (event) => {
     if (event.source !== parent) return;
@@ -226,6 +270,7 @@ function followAdminPage() {
       if (page !== undefined) root.scrollTo({ left: page * root.clientWidth, behavior: "instant" });
     });
   });
+  await pollPreviewBackends();
   parent.postMessage("ready", "*");
 }
 

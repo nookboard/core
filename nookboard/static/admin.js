@@ -151,6 +151,7 @@ function showView() {
   scrollTo(0, 0);
   fitPreview(); // It had no width to measure while it was hidden.
   watchScreen();
+  watchBackends();
   if (view.dataset.view === "store" && !store) loadStore();
 }
 
@@ -538,6 +539,7 @@ function storeCard(plugin) {
       h("div", { className: "grow" }, h("h3", { textContent: plugin.name }), h("p", { className: "hint", textContent: version + status }))),
     ...(plugin.description ? [h("p", { textContent: plugin.description })] : []),
     h("p", { className: "hint", textContent: `위젯: ${plugin.widgets.map((widget) => widget.name).join(", ")}` }),
+    ...backendNotice(plugin),
     h("div", { className: "actions" }, ...actions));
 }
 
@@ -555,6 +557,96 @@ function renderStore() {
   $("update-count").hidden = !updates;
 }
 
+const BACKEND_STATUS = {
+  stopped: "실행 중이 아님", setup: "설정이 필요합니다", starting: "시작하는 중", running: "실행 중", error: "오류",
+};
+const BACKEND_INTERVAL = 3000;
+let backendTimer;
+let backendRun = 0;
+
+function showBackendStatus() {
+  for (const line of document.querySelectorAll("[data-backend]")) {
+    const { status, error } = state.backends[line.dataset.backend] ?? { status: "stopped" };
+    line.textContent = `백엔드: ${BACKEND_STATUS[status]}${error ? `\n${error}` : ""}`;
+    line.classList.toggle("warning", status === "error" || status === "setup");
+  }
+}
+
+// Only the status lines change, so that edits on the page are kept.
+async function watchBackends() {
+  clearTimeout(backendTimer);
+  const run = ++backendRun;
+  if (document.hidden || $("admin").hidden || $("plugin-list").closest("[data-view]").hidden) return;
+  if (!Object.keys(state.backends).length) return;
+  try {
+    const next = await api("GET", "/api/admin/backends");
+    if (run !== backendRun) return;
+    state.backends = next;
+    showBackendStatus();
+  } catch (error) {
+    if (run !== backendRun) return;
+    if (error.status === 401) return showPairing();
+  }
+  backendTimer = setTimeout(watchBackends, BACKEND_INTERVAL);
+}
+
+document.addEventListener("visibilitychange", watchBackends);
+
+// Saved at once and apart from the other settings, as the server never sends a secret back.
+function secretField(plugin, name, spec) {
+  const path = `/api/admin/plugins/${encodeURIComponent(plugin.id)}/secrets/${encodeURIComponent(name)}`;
+  const box = h("div", { className: "secret" });
+  const stored = () => state.secrets[plugin.id]?.includes(name) ?? false;
+
+  const update = (saved) => {
+    const others = (state.secrets[plugin.id] ?? []).filter((other) => other !== name);
+    state.secrets[plugin.id] = saved ? [...others, name] : others;
+    draw();
+    watchBackends();
+  };
+
+  const draw = (editing = !stored()) => {
+    if (!editing) {
+      box.replaceChildren(h("div", { className: "row" },
+        h("span", { className: "grow", textContent: spec.title }),
+        h("span", { className: "hint", textContent: "저장됨" }),
+        button("변경", () => {
+          draw(true);
+          box.querySelector("input").focus();
+        }, { title: `${spec.title} 변경` }),
+        button("삭제", guarded(async () => {
+          if (!confirm(`${spec.title}을(를) 삭제할까요?`)) return;
+          await api("DELETE", path);
+          update(false);
+        }), { className: "danger", title: `${spec.title} 삭제` })));
+      return;
+    }
+    const input = h("input", { type: "password", autocomplete: "off", maxLength: 8192, className: "grow" });
+    input.setAttribute("aria-label", spec.title);
+    const save = button("저장", guarded(async () => {
+      if (!input.value) throw new Error(`${spec.title}을(를) 입력하세요`);
+      await api("PUT", path, { value: input.value });
+      update(true);
+      toast(`${spec.title}을(를) 저장했습니다`);
+    }), { title: `${spec.title} 저장` });
+    input.onkeydown = (event) => event.key === "Enter" && !event.isComposing && save.click();
+    box.replaceChildren(
+      h("span", { textContent: spec.required ? spec.title : `${spec.title} (선택)` }),
+      h("div", { className: "row" }, input, save, ...(stored() ? [button("취소", () => draw())] : [])),
+      ...(spec.description ? [h("p", { className: "hint", textContent: spec.description })] : []),
+      h("p", { className: "hint", textContent: "암호화되지 않은 채 Pi로 전송됩니다. 믿을 수 있는 내부망에서만 입력하세요." }));
+  };
+  draw();
+  return box;
+}
+
+/** What a plugin does outside the browser, for deciding whether to install it. */
+function backendNotice({ backend }) {
+  if (!backend) return [];
+  const text = backend.network ? "Pi에서 프로그램을 실행하고, 인터넷과 내부망에 연결합니다" : "Pi에서 프로그램을 실행합니다. 네트워크는 쓰지 않습니다";
+  return [h("p", { className: "hint", textContent: text })];
+}
+
 function pluginRow(plugin) {
   const toggle = h("input", { type: "checkbox", checked: !draft.disabled.includes(plugin.id) });
   toggle.onchange = () => {
@@ -569,7 +661,15 @@ function pluginRow(plugin) {
       h("span", { className: "grow", textContent: `${plugin.name} ${plugin.version}` }), toggle),
     ...(update ? [installButton(update, "업데이트")] : []),
     ...(removable ? [removeButton(plugin.id, plugin.name)] : [])));
-  const fields = schemaFields(plugin.settings, draft.plugin_settings[plugin.id]);
+  if (plugin.backend) {
+    const line = h("p", { className: "hint" });
+    line.dataset.backend = plugin.id;
+    row.append(line);
+  }
+  const fields = [
+    ...schemaFields(plugin.settings, draft.plugin_settings[plugin.id]),
+    ...Object.entries(plugin.secrets).map(([name, spec]) => secretField(plugin, name, spec)),
+  ];
   if (fields.length) row.append(h("div", { className: "plugin-settings" }, ...fields));
   return row;
 }
@@ -601,6 +701,8 @@ function render() {
         ...(state.installed.includes(id) ? [removeButton(id, id)] : [])),
       h("p", { className: "hint warning", textContent: error }))),
   );
+  showBackendStatus();
+  watchBackends();
   $("device-list").replaceChildren(...state.devices.map(deviceRow));
   renderStore();
   $("undo").disabled = !state.can_undo;
