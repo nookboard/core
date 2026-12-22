@@ -1,4 +1,7 @@
 const POLL_MS = 2000;
+// The admin page shows this same page in a sandboxed frame and sends it the unsaved layout.
+const preview = location.pathname.startsWith("/preview/");
+const base = preview ? location.pathname.replace(/\/display$/, "") : "";
 const root = document.getElementById("pages");
 const offline = document.getElementById("offline");
 const pairingPanel = document.getElementById("pairing");
@@ -16,11 +19,12 @@ async function createWidget(item) {
   try {
     const tag = `nb-${item.plugin}--${item.widget}`;
     if (!customElements.get(tag)) {
-      const module = await import(item.module);
+      const module = await import(base + item.module);
       if (!customElements.get(tag)) customElements.define(tag, module.default);
     }
     const el = document.createElement(tag);
     el.settings = item.settings;
+    el.pluginSettings = item.plugin_settings;
     return el;
   } catch (error) {
     console.error(label, error);
@@ -72,11 +76,12 @@ root.addEventListener("click", (event) => {
   if (swiped) event.stopPropagation();
 }, true);
 
-if (location.hostname === "127.0.0.1") document.documentElement.classList.add("kiosk");
+if (!preview && location.hostname === "127.0.0.1") document.documentElement.classList.add("kiosk");
 
 let shownPairing = null;
 
 async function openPairing() {
+  if (preview) return;
   const response = await fetch("/api/display/pairing", { method: "POST" }).catch(() => null);
   const body = await response?.json().catch(() => null);
   const text = element("div", "pairing-text");
@@ -109,6 +114,22 @@ function hidePairing() {
   pairingPanel.hidden = true;
 }
 
+// Two taps in the top right corner open the panel from anywhere, whatever a widget does with them.
+const CORNER_PX = 72;
+const DOUBLE_TAP_MS = 600;
+let lastTap = -Infinity;
+
+window.addEventListener("pointerdown", (event) => {
+  if (event.clientX < innerWidth - CORNER_PX || event.clientY > CORNER_PX) {
+    lastTap = -Infinity;
+  } else if (event.timeStamp - lastTap > DOUBLE_TAP_MS) {
+    lastTap = event.timeStamp;
+  } else {
+    lastTap = -Infinity;
+    if (pairingPanel.hidden) openPairing();
+  }
+}, true);
+
 let boot = null;
 let revision = null;
 
@@ -127,13 +148,31 @@ async function poll() {
   boot = state.boot;
 }
 
-for (;;) {
-  try {
-    await poll();
-    offline.hidden = true;
-  } catch (error) {
-    console.error(error);
-    offline.hidden = false;
+async function pollForever() {
+  for (;;) {
+    try {
+      await poll();
+      offline.hidden = true;
+    } catch (error) {
+      console.error(error);
+      offline.hidden = false;
+    }
+    await new Promise((resolve) => setTimeout(resolve, POLL_MS));
   }
-  await new Promise((resolve) => setTimeout(resolve, POLL_MS));
 }
+
+function followAdminPage() {
+  let rendering = Promise.resolve();
+  window.addEventListener("message", (event) => {
+    if (event.source !== parent) return;
+    const { pages, page } = event.data;
+    rendering = rendering.then(async () => {
+      if (pages) await render(pages);
+      if (page !== undefined) root.scrollTo({ left: page * root.clientWidth, behavior: "instant" });
+    });
+  });
+  parent.postMessage("ready", "*");
+}
+
+if (preview) followAdminPage();
+else pollForever();

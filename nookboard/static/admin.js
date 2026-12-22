@@ -1,7 +1,7 @@
 const $ = (id) => document.getElementById(id);
 
 let state; // Last state from the server.
-let draft; // { pages, disabled } being edited.
+let draft; // The parts of the state being edited; see draftOf.
 
 function h(tag, props = {}, ...children) {
   const el = Object.assign(document.createElement(tag), props);
@@ -35,8 +35,8 @@ async function api(method, path, body) {
   try {
     response = await fetch(path, {
       method,
-      headers: body ? { "Content-Type": "application/json" } : {},
-      body: body && JSON.stringify(body),
+      headers: body && !(body instanceof Blob) ? { "Content-Type": "application/json" } : {},
+      body: body instanceof Blob ? body : body && JSON.stringify(body),
     });
   } catch {
     throw new ApiError(0, "Pi에 연결할 수 없습니다");
@@ -93,12 +93,14 @@ $("pair-form").addEventListener("submit", (event) => {
 
 const pluginById = (id) => state.plugins.find((plugin) => plugin.id === id);
 const widgetOf = (item) => pluginById(item.plugin)?.widgets.find((widget) => widget.id === item.widget);
-const isDirty = () =>
-  JSON.stringify(draft) !== JSON.stringify({ pages: state.pages, disabled: state.disabled });
+const draftOf = ({ pages, disabled, plugin_settings, screen }) =>
+  structuredClone({ pages, disabled, plugin_settings, screen });
+const isDirty = () => JSON.stringify(draft) !== JSON.stringify(draftOf(state));
 
 function accept(next) {
   state = next;
-  draft = structuredClone({ pages: state.pages, disabled: state.disabled });
+  for (const plugin of state.plugins) state.plugin_settings[plugin.id] ??= {};
+  draft = draftOf(state);
   render();
 }
 
@@ -106,11 +108,132 @@ async function load() {
   accept(await api("GET", "/api/admin/state"));
   $("pair").hidden = true;
   $("admin").hidden = false;
+  fitPreview(); // The page had no width to measure while it was hidden.
+  loadPreview();
 }
 
 function changed() {
   $("save-bar").hidden = !isDirty();
+  updatePreview();
 }
+
+// --- Preview -------------------------------------------------------------
+
+const PREVIEW_SIZES = ["480x320", "800x480", "1024x600", "1280x720", "1920x1080"];
+const frame = $("preview-frame");
+let frameReady = false;
+let previewTimer;
+let previewRun = 0;
+let sentDraft;
+let previewError = "";
+
+// The size the display page gets, in CSS pixels, after scaling and rotation.
+function previewSize() {
+  const screen = draft.screen ?? state.display?.current;
+  const [width, height] = ($("preview-size").value || screen?.mode || PREVIEW_SIZES[0]).split("x").map(Number);
+  const scale = screen?.scale ?? 1;
+  const size = [Math.round(width / scale), Math.round(height / scale)];
+  return screen?.rotation % 180 ? size.reverse() : size;
+}
+
+function fitPreview() {
+  if (!state) return;
+  const [width, height] = previewSize();
+  const zoom = Math.min($("preview").clientWidth - 32, 640) / width;
+  const fit = Math.min(zoom, (innerHeight * 0.35) / height);
+  Object.assign(frame.style, { width: `${width}px`, height: `${height}px`, transform: `scale(${fit})` });
+  Object.assign($("preview-stage").style, { width: `${width * fit}px`, height: `${height * fit}px` });
+}
+
+function loadPreview() {
+  frameReady = false;
+  frame.src = state.preview;
+}
+
+function updatePreview() {
+  fitPreview();
+  showPreviewStatus();
+  clearTimeout(previewTimer);
+  previewTimer = setTimeout(sendPreview, 250);
+}
+
+function showPreviewStatus() {
+  $("preview-status").textContent = previewError || (isDirty() ? "아직 저장하지 않은 모습입니다" : "저장된 모습입니다");
+}
+
+async function sendPreview() {
+  const { pages, disabled, plugin_settings } = draft;
+  const body = { pages, disabled, plugin_settings };
+  const key = JSON.stringify(body);
+  if (!frameReady || key === sentDraft) return;
+  const run = ++previewRun;
+  try {
+    const resolved = await api("POST", "/api/admin/preview", body);
+    if (run !== previewRun) return;
+    // The sandboxed frame has no origin to name here.
+    frame.contentWindow.postMessage({ pages: resolved }, "*");
+    sentDraft = key;
+    previewError = "";
+  } catch (error) {
+    if (run !== previewRun) return;
+    previewError = error.message;
+    sentDraft = undefined; // Going back to the last good draft must clear the error.
+  }
+  showPreviewStatus();
+}
+
+// Empty pages and switched-off plugins are not displayed, so skip them when counting.
+function showInPreview(page) {
+  const shown = (items) => items.some((item) => !draft.disabled.includes(item.plugin));
+  if (!frameReady || !shown(page)) return;
+  const index = draft.pages.slice(0, draft.pages.indexOf(page)).filter(shown).length;
+  frame.contentWindow.postMessage({ page: index }, "*");
+}
+
+window.addEventListener("message", (event) => {
+  if (event.source !== frame.contentWindow || event.data !== "ready") return;
+  frameReady = true;
+  sentDraft = undefined;
+  sendPreview();
+});
+window.addEventListener("resize", fitPreview);
+
+$("preview-size").append(new Option("이 기기 크기", ""), ...PREVIEW_SIZES.map((size) => new Option(size.replace("x", "×"), size)));
+$("preview-size").onchange = fitPreview;
+
+// --- Screen --------------------------------------------------------------
+
+function choice(label, options, value, onchange) {
+  const input = h("select", {}, ...options.map(([option, text]) => new Option(text, option)));
+  input.value = value;
+  input.onchange = () => onchange(input.value);
+  return h("label", { className: "field" }, h("span", { textContent: label }), input);
+}
+
+function screenFields() {
+  const display = state.display;
+  if (!display) return [h("p", { className: "hint warning", textContent: `화면을 확인할 수 없습니다: ${state.display_error}` })];
+  const screen = draft.screen ?? display.current;
+  const set = (key, value) => {
+    draft.screen = { ...screen, [key]: value };
+    render();
+  };
+  const modes = [...new Set([...display.modes, screen.mode])];
+  const scales = [...new Set([0.75, 1, 1.25, 1.5, 2, 3, screen.scale])].sort((a, b) => a - b);
+  const fields = [
+    choice("해상도", modes.map((mode) => [mode, mode.replace("x", "×")]), screen.mode, (value) => set("mode", value)),
+    choice("화면 돌림", [[0, "돌리지 않음"], [90, "90°"], [180, "180°"], [270, "270°"]],
+      screen.rotation, (value) => set("rotation", Number(value))),
+    choice("확대", scales.map((scale) => [scale, `${Math.round(scale * 100)}%`]), screen.scale, (value) => set("scale", Number(value))),
+  ];
+  if (modes.length === 1) {
+    fields[0].querySelector("select").disabled = true;
+    fields[0].append(h("span", { className: "hint", textContent: "이 화면이 지원하는 해상도는 하나뿐입니다" }));
+  }
+  return fields;
+}
+
+// --- Pages and plugins ---------------------------------------------------
 
 function move(list, index, step) {
   [list[index], list[index + step]] = [list[index + step], list[index]];
@@ -135,10 +258,12 @@ function field(key, spec, required, settings) {
   };
 
   let input;
-  if (spec.enum) {
-    input = h("select", {}, ...spec.enum.map((option) => new Option(option)));
-    input.selectedIndex = spec.enum.indexOf(value);
-    input.onchange = () => set(spec.enum[input.selectedIndex]);
+  const options = spec.oneOf?.map((option) => [option.const, option.title ?? option.const])
+    ?? spec.enum?.map((option) => [option, option]);
+  if (options) {
+    input = h("select", {}, ...options.map(([, text]) => new Option(text)));
+    input.selectedIndex = options.findIndex(([option]) => option === value);
+    input.onchange = () => set(options[input.selectedIndex][0]);
   } else if (spec.type === "boolean") {
     input = h("input", { type: "checkbox", checked: value === true });
     input.onchange = () => set(input.checked);
@@ -162,6 +287,11 @@ function field(key, spec, required, settings) {
   return h("div", {}, wrapper, h("p", { className: "hint", textContent: spec.description }));
 }
 
+function schemaFields(schema, settings) {
+  const required = schema.required ?? [];
+  return Object.entries(schema.properties ?? {}).map(([key, spec]) => field(key, spec, required.includes(key), settings));
+}
+
 function widgetCard(page, index) {
   const item = page[index];
   const widget = widgetOf(item);
@@ -175,10 +305,7 @@ function widgetCard(page, index) {
   if (draft.disabled.includes(item.plugin)) {
     card.append(h("p", { className: "hint", textContent: "플러그인이 꺼져 있어 표시되지 않습니다" }));
   }
-  const required = widget.settings.required ?? [];
-  for (const [key, spec] of Object.entries(widget.settings.properties ?? {})) {
-    card.append(field(key, spec, required.includes(key), item.settings));
-  }
+  card.append(...schemaFields(widget.settings, item.settings));
   return card;
 }
 
@@ -195,10 +322,28 @@ function pageCard(page, index) {
     page.push({ plugin, widget, settings: {} });
     render();
   };
-  return h("div", { className: "page" },
+  const card = h("div", { className: "page" },
     h("div", { className: "row" }, h("h3", { className: "grow", textContent: name }), ...orderButtons(draft.pages, index, name)),
     ...page.map((_, i) => widgetCard(page, i)),
     picker);
+  card.addEventListener("click", () => showInPreview(page));
+  card.addEventListener("focusin", () => showInPreview(page));
+  return card;
+}
+
+function removeButton(id, name) {
+  return button("제거", guarded(async () => {
+    requireSaved();
+    if (!confirm(`${name} 플러그인을 제거할까요? 파일과 설정이 지워집니다.`)) return;
+    accept(await api("DELETE", `/api/admin/plugins/${encodeURIComponent(id)}`));
+    loadPreview();
+    toast(`${name} 플러그인을 제거했습니다`);
+  }), { className: "danger", title: `${name} 제거` });
+}
+
+// Installing and removing replace the whole state, which would drop unsaved edits.
+function requireSaved() {
+  if (isDirty()) throw new Error("바꾼 설정을 먼저 저장하거나 취소하세요");
 }
 
 function pluginRow(plugin) {
@@ -208,8 +353,14 @@ function pluginRow(plugin) {
     if (!toggle.checked) draft.disabled.push(plugin.id);
     render();
   };
-  return h("li", {}, h("label", { className: "row" },
-    h("span", { className: "grow", textContent: `${plugin.name} ${plugin.version}` }), toggle));
+  const removable = state.installed.includes(plugin.id);
+  const row = h("li", {}, h("div", { className: "row" },
+    h("label", { className: "row grow" },
+      h("span", { className: "grow", textContent: `${plugin.name} ${plugin.version}` }), toggle),
+    ...(removable ? [removeButton(plugin.id, plugin.name)] : [])));
+  const fields = schemaFields(plugin.settings, draft.plugin_settings[plugin.id]);
+  if (fields.length) row.append(h("div", { className: "plugin-settings" }, ...fields));
+  return row;
 }
 
 function deviceRow(device) {
@@ -229,11 +380,14 @@ function deviceRow(device) {
 function render() {
   $("config-error").hidden = !state.config_error;
   $("config-error").textContent = `설정 파일을 읽지 못해 기본 화면을 쓰고 있습니다.\n${state.config_error}`;
+  $("screen").replaceChildren(...screenFields());
   $("pages").replaceChildren(...draft.pages.map(pageCard));
   $("plugins").replaceChildren(
     ...state.plugins.map(pluginRow),
     ...Object.entries(state.plugin_errors).map(([id, error]) =>
-      h("li", {}, id, h("p", { className: "hint warning", textContent: error }))),
+      h("li", {}, h("div", { className: "row" }, h("span", { className: "grow", textContent: id }),
+        ...(state.installed.includes(id) ? [removeButton(id, id)] : [])),
+      h("p", { className: "hint warning", textContent: error }))),
   );
   $("devices").replaceChildren(...state.devices.map(deviceRow));
   $("undo").disabled = !state.can_undo;
@@ -250,7 +404,7 @@ $("add-page").onclick = () => {
 $("discard").onclick = () => accept(state);
 
 $("save").onclick = guarded(async () => {
-  const invalid = $("pages").querySelector(":invalid");
+  const invalid = $("admin").querySelector(":invalid");
   if (invalid) return invalid.reportValidity();
   try {
     accept(await api("PUT", "/api/admin/config", { revision: state.revision, ...draft }));
@@ -266,6 +420,23 @@ $("undo").onclick = guarded(async () => {
   accept(await api("POST", "/api/admin/undo"));
   $("undo").disabled = false;
   toast("되돌렸습니다");
+});
+
+$("install").onclick = guarded(async () => {
+  requireSaved();
+  $("install-file").click();
+});
+
+$("install-file").onchange = guarded(async () => {
+  const input = $("install-file");
+  const file = input.files[0];
+  input.value = ""; // So picking the same file again still counts as a change.
+  if (!file) return;
+  const before = new Set(state.plugins.map((plugin) => plugin.id));
+  accept(await api("POST", "/api/admin/plugins", file));
+  loadPreview();
+  const added = state.plugins.find((plugin) => !before.has(plugin.id));
+  toast(added ? `${added.name} 플러그인을 추가했습니다. 페이지에서 위젯을 넣어 보세요` : "플러그인을 업데이트했습니다");
 });
 
 $("reload").onclick = guarded(async () => {

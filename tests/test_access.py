@@ -75,3 +75,17 @@ def test_removed_device_loses_access(board):
     assert first.delete(f"/api/admin/devices/{target['id']}").status_code == 204
     assert second.get("/api/admin/state").status_code == 401
     assert first.get("/api/admin/state").status_code == 200
+
+
+def test_preview_path_opens_only_the_page_and_plugin_files(board):
+    preview = board.phone().get("/api/admin/state").json()["preview"].removesuffix("/display")
+    frame = board.remote()  # A sandboxed frame has no device cookie.
+    page = frame.get(f"{preview}/display")
+    assert page.status_code == 200
+    assert "sandbox allow-scripts;" in page.headers["Content-Security-Policy"]
+    script = frame.get(f"{preview}/plugins/demo/main.js")
+    assert script.status_code == 200
+    assert script.headers["Access-Control-Allow-Origin"] == "*"
+    assert frame.get(f"{preview}/api/admin/state").status_code == 404
+    assert frame.get("/preview/wrong/display").status_code == 401
+    assert "Access-Control-Allow-Origin" not in board.display.get("/api/display/state").headers

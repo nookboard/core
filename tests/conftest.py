@@ -4,6 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from nookboard.app import create_app
+from nookboard.screen import Screen, ScreenError, ScreenInfo
 
 LAN_URL = "http://192.168.0.2:8080"
 SETTINGS = {"type": "object", "properties": {"size": {"type": "integer", "default": 3, "minimum": 1}}}
@@ -20,18 +21,35 @@ def add_plugin(root, name, **overrides):
     (folder / "manifest.json").write_text(json.dumps(manifest))
 
 
+class FakeScreen:
+    def __init__(self):
+        self.current = Screen(mode="480x320")
+
+    async def read(self):
+        return ScreenInfo(name="SPI-1", modes=["480x320"], current=self.current)
+
+    async def apply(self, screen):
+        if screen.mode != "480x320":
+            raise ScreenError("unsupported mode")
+        self.current = screen
+
+
 class Board:
     """One running dashboard, seen from its own screen and from other machines."""
 
     def __init__(self, path):
         self.path = path
         self.plugins = path / "plugins"
+        self.installed = path / "installed"
         self.config = path / "config.json"
+        self.screen = FakeScreen()
         self.restarts = 0
         self.start()
 
     def start(self):
-        self.app = create_app(self.plugins, self.config, restart=self._restart)
+        self.app = create_app(
+            self.plugins, self.installed, self.config, restart=self._restart, screen=self.screen
+        )
         self.display = TestClient(self.app, base_url="http://127.0.0.1:8080", client=("127.0.0.1", 5000))
 
     def _restart(self):
