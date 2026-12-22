@@ -104,7 +104,7 @@ while True:
 
 ### 코어 모듈
 
-`nookboard_plugin`과 `nookboard_weather`는 코어가 제공하는 모듈입니다. 쓰지 않아도 됩니다.
+`nookboard_plugin`, `nookboard_scene`, `nookboard_weather`는 코어가 제공하는 모듈입니다. 쓰지 않아도 됩니다.
 
 ```python
 from nookboard_plugin import Screen, begin, column, text
@@ -115,7 +115,8 @@ while not stop.wait(5):
     screen.show([column(text("안녕하세요", 10)) for _ in start["widgets"]])  # 바뀐 위젯만 보냄
 ```
 
-`text`, `row`, `column`, `box`는 [화면 형식](view-format.md)의 요소를 만들고, `flap`, `CARD`, `SKY`, `GLYPHS`는 공식 플러그인의 테마입니다.
+`text`, `row`, `column`, `box`는 [화면 형식](view-format.md)의 요소를 만들고, `flap`, `CARD`, `SKY`, `GLYPHS`로 간단한 카드와 숫자판을 만들 수 있습니다.
+`nookboard_scene`은 공식 플러그인의 테마가 쓰는 모듈입니다. 글자와 도형을 화면의 정해진 자리에 놓습니다(`page`, `words`, `panel`, `shapes`, `picture`).
 `nookboard_weather`에는 날씨 지역의 좌표(`PLACES`, `place`)와 날씨 코드별 아이콘(`icon`)이 있습니다.
 `backend/`에 같은 이름의 파일이 있으면 그 파일을 씁니다.
 
