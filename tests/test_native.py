@@ -91,7 +91,7 @@ def test_wrong_manifests_are_reported(board, change):
 
 
 def answer(*pages, loop=True):
-    return json.dumps({"boot": "a", "paired": True, "pairing": None, "loop": loop, "pages": pages}).encode()
+    return json.dumps({"boot": "a", "paired": True, "pairing": None, "loop": loop, "night": {}, "pages": pages}).encode()
 
 
 CLOCK = {"view": check_view({"type": "column", "children": [{"type": "text", "time": "HH:mm", "size": 5}]})}

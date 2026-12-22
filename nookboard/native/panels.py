@@ -159,10 +159,10 @@ def update_lines(found: dict[str, Any]) -> list[str]:
 
 
 class Panels(Gtk.Box):
-    def __init__(self, server: Server, closed: Callable[[], None]):
+    def __init__(self, server: Server, closed: Callable[[], None], switch_off: Callable[[], None]):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, visible=False)
         self.add_css_class("panel")
-        self.server, self.closed = server, closed
+        self.server, self.closed, self.switch_off = server, closed, switch_off
         self.shown = 0  # Grows with every screen, so a late answer cannot replace a newer one.
         self.busy = False
         self.timer = 0
@@ -347,12 +347,19 @@ class Panels(Gtk.Box):
                 "기기 재부팅", "기기를 재부팅할까요? 1분 정도 걸립니다.", "reboot")),
             button("전원 끄기", lambda: self.confirm(
                 "전원 끄기", "기기의 전원을 끌까요? 다시 켜려면 전원 케이블을 뽑았다가 꽂으세요.", "poweroff",
-                "전원을 끄는 중… 초록색 불이 더 깜빡이지 않으면 케이블을 뽑아도 됩니다.")),
+                "전원을 끄는 중… 초록색 불이 더 깜빡이지 않으면 케이블을 뽑아도 됩니다.",
+                button("화면만 끄기", self.screen_off))),
         ), tools=(updates,))
         self.ask("device/status", show_device)
         self.ask("device/updates", count_updates)
 
-    def confirm(self, title: str, question: str, path: str, progress: str = "다시 시작하는 중…") -> None:
+    def screen_off(self) -> None:
+        self.close()
+        self.switch_off()
+
+    def confirm(
+        self, title: str, question: str, path: str, progress: str = "다시 시작하는 중…", *others: Gtk.Button
+    ) -> None:
         boot = None
 
         def go() -> None:
@@ -370,7 +377,7 @@ class Panels(Gtk.Box):
             self.stay(RESTART)
 
         self.show_screen(title, self.open_settings, note(question), self.actions(
-            button("취소", self.open_settings), button(title, go)))
+            button("취소", self.open_settings), *others, button(title, go)))
 
     # Updates
 

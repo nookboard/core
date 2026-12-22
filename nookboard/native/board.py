@@ -5,6 +5,7 @@ from datetime import datetime
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from ..night import Night
 from ..notation import time_text
 
 Node = dict[str, Any]
@@ -29,6 +30,7 @@ class Board:
     def __init__(self):
         self.pages: list[list[dict[str, Any]]] | None = None
         self.loop = True
+        self.night = Night(enabled=False)  # Until the server tells.
         self.page = 0
         self.offline = False
         self.boot: str | None = None  # Changes when the server restarts.
@@ -47,6 +49,7 @@ class Board:
             return
         state = json.loads(raw)
         self._raw, self.pages, self.loop = raw, state["pages"], state["loop"]
+        self.night = Night(**state["night"])
         self.boot, self.paired, self.pairing = state["boot"], state["paired"], state["pairing"]
         self.page = min(self.page, max(0, len(self.pages) - 1))
         self._changes += 1

@@ -4,7 +4,7 @@ from conftest import SETTINGS, add_plugin
 def save(client, size=9, **changes):
     state = client.get("/api/admin/state").json()
     page = [{"plugin": "demo", "widget": "main", "settings": {"size": size}}]
-    body = {"revision": state["revision"], "pages": [page], "loop": True, "disabled": [], "plugin_settings": {}, "screen": None} | changes
+    body = {"revision": state["revision"], "pages": [page], "loop": True, "disabled": [], "plugin_settings": {}, "screen": None, "night": {}} | changes
     return client.put("/api/admin/config", json=body)
 
 
@@ -41,6 +41,18 @@ def test_loop_is_on_until_switched_off(board):
     assert save(phone, loop=False).json()["loop"] is False
     board.start()
     assert board.display.get("/api/display/state").json()["loop"] is False
+
+
+def test_night_hours_reach_the_display_and_survive_restart(board):
+    def night():
+        return board.display.get("/api/display/state").json()["night"]
+
+    assert night() == {"enabled": True, "start": "23:00", "end": "07:00"}
+    wanted = {"enabled": False, "start": "22:30", "end": "06:15"}
+    assert save(board.phone(), night=wanted).json()["night"] == wanted
+    board.start()
+    assert night() == wanted
+    assert save(board.phone(), night={"start": "24:00"}).status_code == 422
 
 
 def test_undo_restores_the_previous_config(board):

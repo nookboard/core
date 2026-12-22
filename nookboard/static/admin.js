@@ -100,8 +100,8 @@ $("pair-form").addEventListener("submit", (event) => {
 
 const pluginById = (id) => state.plugins.find((plugin) => plugin.id === id);
 const widgetOf = (item) => pluginById(item.plugin)?.widgets.find((widget) => widget.id === item.widget);
-const draftOf = ({ pages, loop, disabled, plugin_settings, screen }) =>
-  structuredClone({ pages, loop, disabled, plugin_settings, screen });
+const draftOf = ({ pages, loop, disabled, plugin_settings, screen, night }) =>
+  structuredClone({ pages, loop, disabled, plugin_settings, screen, night });
 const isDirty = () => JSON.stringify(draft) !== JSON.stringify(draftOf(state));
 
 function accept(next) {
@@ -1079,6 +1079,11 @@ function render() {
   $("config-error").textContent = `설정 파일을 읽지 못해 기본 화면을 쓰고 있습니다.\n${state.config_error}`;
   $("screen-fields").replaceChildren(...screenFields());
   $("loop").checked = draft.loop;
+  $("night-enabled").checked = draft.night.enabled;
+  for (const key of ["start", "end"]) {
+    $(`night-${key}`).value = draft.night[key];
+    $(`night-${key}`).disabled = !draft.night.enabled;
+  }
   renderStrip();
   renderEditor();
   $("plugin-list").replaceChildren(
@@ -1108,6 +1113,20 @@ $("loop").onchange = () => {
   draft.loop = $("loop").checked;
   changed();
 };
+
+$("night-enabled").onchange = () => {
+  draft.night.enabled = $("night-enabled").checked;
+  render();
+};
+
+for (const key of ["start", "end"]) {
+  const input = $(`night-${key}`);
+  input.onchange = () => {
+    if (input.value) draft.night[key] = input.value;
+    changed();
+  };
+  input.onblur = () => { input.value = draft.night[key]; }; // A time that was cleared comes back.
+}
 
 $("discard").onclick = () => accept(state);
 

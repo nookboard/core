@@ -96,7 +96,7 @@ class Live:
 
     def save(self, **changes):
         state = self.admin()
-        body = {k: state[k] for k in ("revision", "pages", "loop", "disabled", "plugin_settings", "screen")}
+        body = {k: state[k] for k in ("revision", "pages", "loop", "disabled", "plugin_settings", "screen", "night")}
         response = self.phone.put("/api/admin/config", json=body | changes)
         assert response.status_code == 200, response.text
         return response.json()

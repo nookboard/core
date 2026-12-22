@@ -57,6 +57,11 @@
           <div id="screen-fields"></div>
           <label class="field toggle"><span>무한 스와이프</span><input id="loop" type="checkbox"></label>
           <p class="hint">마지막 페이지에서 더 밀면 첫 페이지로 이어집니다.</p>
+          <h2>밤에 화면 끄기</h2>
+          <label class="field toggle"><span>밤에 화면 끄기</span><input id="night-enabled" type="checkbox"></label>
+          <label class="field"><span>끄는 시간</span><input id="night-start" type="time" required></label>
+          <label class="field"><span>켜는 시간</span><input id="night-end" type="time" required></label>
+          <p class="hint">꺼진 화면을 터치하면 10초 동안 켜집니다.</p>
           <h2>미리보기</h2>
           <label class="field toggle"><span>지금 Pi 화면 보기</span><input id="preview-live" type="checkbox"></label>
           <label id="preview-size-field" class="field"><span>다른 크기의 화면으로 보기</span><select id="preview-size"></select></label>

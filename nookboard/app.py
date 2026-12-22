@@ -27,6 +27,7 @@ from .device import DeviceControl, DeviceError, reachable
 from .install import MAX_UPLOAD, InstallError, back, install, installed, previous_versions, remove
 from .local import HEADER, TOKEN
 from .native.board import EMPTY
+from .night import Night
 from .plugins import Registry, discover
 from .preview import PictureError, Preview
 from .screen import Screen, ScreenControl, ScreenError
@@ -74,6 +75,7 @@ class ConfigUpdate(Draft):
     revision: str
     loop: bool
     screen: Screen | None
+    night: Night
 
 
 def effective_pages(config: Config, registry: Registry) -> list[list[Placement]]:
@@ -273,6 +275,7 @@ def create_app(
         return {
             "boot": boot,
             "loop": store.config.loop,
+            "night": store.config.night,
             "pages": shown_pages(store.config, registry, backends.get),
             "paired": bool(devices.items),
             "pairing": pairing.id,
@@ -411,6 +414,7 @@ def create_app(
             "revision": store.config.revision,
             "pages": effective_pages(store.config, registry),
             "loop": store.config.loop,
+            "night": store.config.night,
             "disabled": store.config.disabled,
             "plugin_settings": store.config.plugin_settings,
             "screen": store.config.screen,

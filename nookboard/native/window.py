@@ -1,6 +1,7 @@
 """The full-screen window on the Pi's own display."""
 
 import os
+import signal
 import threading
 import time
 from datetime import datetime
@@ -21,6 +22,7 @@ gi.require_version("Gtk", "4.0")
 from gi.repository import Gdk, GLib, Gtk  # noqa: E402
 
 from ..local import Server  # noqa: E402
+from ..night import Sleep, light  # noqa: E402
 from .board import Board  # noqa: E402
 from .painter import draw_notice, draw_page  # noqa: E402
 from .panels import Panels, request, use_style  # noqa: E402
@@ -46,6 +48,9 @@ class Display:
         self.board = Board()
         self.server = server
         self.touch = Touch()
+        self.sleep = Sleep()
+        self.dark: bool | None = None  # Unknown at first: the last run may have left the backlight off.
+        self.waking = False  # The touch that lights the screen must not do anything else.
         self.boot: str | None = None
         self.unpaired = False  # Nobody can change anything yet, so show how to.
 
@@ -64,7 +69,7 @@ class Display:
         window = Gtk.ApplicationWindow(application=app, title="Nookboard")
         Gtk.Settings.get_default().set_property("gtk-enable-animations", False)
         use_style()
-        self.panels = Panels(server, self.area.queue_draw)
+        self.panels = Panels(server, self.area.queue_draw, self.switch_off)
         layers = Gtk.Overlay(child=self.area)
         layers.add_overlay(self.panels)
         window.set_child(layers)
@@ -82,6 +87,7 @@ class Display:
 
     def receive(self, raw: bytes | None) -> None:
         self.board.receive(raw)
+        self.sleep.night = self.board.night
         if raw is not None:
             if self.boot != self.board.boot:
                 self.boot, self.unpaired = self.board.boot, not self.board.paired
@@ -93,7 +99,19 @@ class Display:
         self.refresh()
         GLib.timeout_add(1002 - int(time.time() * 1000) % 1000, self.tick)
 
+    def switch_off(self) -> None:
+        self.sleep.switch_off(datetime.now())
+        self.refresh()
+
+    def darken(self, dark: bool) -> None:
+        if dark != self.dark:
+            self.dark = dark
+            light(not dark)
+            self.area.queue_draw()
+
     def refresh(self) -> None:
+        # An open panel is in use, and closes by itself.
+        self.darken(not self.panels.get_visible() and self.sleep.dark(datetime.now(), time.monotonic()))
         if self.panels.get_visible():
             return  # Closing it draws the board again.
         if self.unpaired and self.area.get_width():
@@ -103,13 +121,22 @@ class Display:
             self.area.queue_draw()
 
     def press(self, _, x: float, y: float) -> None:
+        self.waking = bool(self.dark)
+        self.sleep.touch(datetime.now(), time.monotonic())
+        if self.waking:
+            self.refresh()
+            return
         self.turn(self.touch.press(x, y, self.area.get_width(), time.monotonic()))
 
     def move(self, drag: Gtk.GestureDrag, dx: float, dy: float) -> None:
+        if self.waking:
+            return
         _, x, y = drag.get_start_point()
         self.turn(self.touch.move(x + dx, y + dy))
 
     def release(self, drag: Gtk.GestureDrag, dx: float, dy: float) -> None:
+        if self.waking:
+            return
         self.move(drag, dx, dy)
         _, x, y = drag.get_start_point()
         gesture = self.touch.release(x + dx, y + dy, time.monotonic())
@@ -149,6 +176,10 @@ class Display:
             self.refresh()
 
     def draw(self, _, ctx, width: int, height: int) -> None:
+        if self.dark:
+            ctx.set_source_rgb(0, 0, 0)
+            ctx.paint()
+            return
         draw_page(ctx, self.board.items, width, height, datetime.now())
         if self.board.offline:
             draw_notice(ctx, "서버 연결 끊김", width, height)
@@ -159,4 +190,7 @@ class Display:
 def run(server: Server) -> None:
     app = Gtk.Application(application_id="org.nookboard.Display")
     app.connect("activate", lambda app: Display(app, server))
+    # Whatever comes after this display, such as the desktop, needs the light.
+    app.connect("shutdown", lambda _: light(True))
+    GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, app.quit)
     app.run()

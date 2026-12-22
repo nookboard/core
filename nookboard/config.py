@@ -8,6 +8,7 @@ from typing import Any
 
 from pydantic import BaseModel
 
+from .night import Night
 from .screen import Screen
 
 log = logging.getLogger(__name__)
@@ -39,6 +40,7 @@ class Config(BaseModel):
     plugin_settings: dict[str, dict[str, Any]] = {}
     # None means "never changed here": the system's own screen setup is left alone.
     screen: Screen | None = None
+    night: Night = Night()
 
     @property
     def revision(self) -> str:
