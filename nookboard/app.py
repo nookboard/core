@@ -318,6 +318,13 @@ def create_app(
         except DeviceError as exc:
             raise HTTPException(503, str(exc)) from None
 
+    @app.post("/api/device/poweroff", status_code=204)
+    async def power_off():
+        try:
+            await device.power_off()
+        except DeviceError as exc:
+            raise HTTPException(503, str(exc)) from None
+
     @app.post("/api/pair", status_code=204)
     async def pair(body: PairRequest, response: Response):
         if not pairing.redeem(body.code):

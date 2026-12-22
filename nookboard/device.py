@@ -1,4 +1,4 @@
-"""The device itself: its Wi-Fi, controlled through NetworkManager's nmcli, and rebooting."""
+"""The device itself: its Wi-Fi, controlled through NetworkManager's nmcli, rebooting and powering off."""
 
 import asyncio
 import os
@@ -206,6 +206,12 @@ class DeviceControl:
             await run("systemctl", "reboot")
         except DeviceError:
             raise DeviceError("기기를 재부팅하지 못했습니다") from None
+
+    async def power_off(self) -> None:
+        try:
+            await run("systemctl", "poweroff")
+        except DeviceError:
+            raise DeviceError("전원을 끄지 못했습니다") from None
 
 
 async def reachable(host: str, port: int = 443) -> bool:

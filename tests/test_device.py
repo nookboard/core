@@ -148,7 +148,7 @@ def test_only_the_device_itself_may_use_the_api(board):
     for client in (paired, board.remote()):
         assert client.get("/api/device/status").status_code == 403
         assert client.get("/api/device/networks").status_code == 403
-        for action in ("connect", "forget", "restart", "reboot"):
+        for action in ("connect", "forget", "restart", "reboot", "poweroff"):
             assert client.post(f"/api/device/{action}", json={"ssid": "home"}).status_code == 403
     foreign = board.display.post("/api/device/reboot", headers={"Origin": "http://evil.example"})
     assert foreign.status_code == 403
@@ -159,7 +159,8 @@ def test_screen_controls_the_device(board):
     assert board.display.get("/api/device/status").json()["address"] == "192.168.0.2:8080"
     assert board.display.post("/api/device/connect", json={"ssid": "a", "password": "b"}).status_code == 204
     assert board.display.post("/api/device/reboot").status_code == 204
+    assert board.display.post("/api/device/poweroff").status_code == 204
     assert board.display.post("/api/device/restart").status_code == 204
-    assert (board.device.calls, board.restarts) == ([("connect", "a", "b"), ("reboot",)], 1)
+    assert (board.device.calls, board.restarts) == ([("connect", "a", "b"), ("reboot",), ("poweroff",)], 1)
     failed = board.display.get("/api/device/networks")
     assert (failed.status_code, failed.json()["detail"]) == (503, "no wifi")

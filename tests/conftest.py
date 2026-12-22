@@ -59,6 +59,9 @@ class FakeDevice:
     async def reboot(self):
         self.calls.append(("reboot",))
 
+    async def power_off(self):
+        self.calls.append(("poweroff",))
+
 
 class Board:
     """One running dashboard, seen from its own screen and from other machines."""

@@ -312,16 +312,19 @@ class Panels(Gtk.Box):
             button("앱 재시작", lambda: self.confirm("앱 재시작", "Nookboard를 다시 시작할까요?", "restart")),
             button("기기 재부팅", lambda: self.confirm(
                 "기기 재부팅", "기기를 재부팅할까요? 1분 정도 걸립니다.", "reboot")),
+            button("전원 끄기", lambda: self.confirm(
+                "전원 끄기", "기기의 전원을 끌까요? 다시 켜려면 전원 케이블을 뽑았다가 꽂으세요.", "poweroff",
+                "전원을 끄는 중… 초록색 불이 더 깜빡이지 않으면 케이블을 뽑아도 됩니다.")),
         ))
         self.ask("device/status", show_device)
 
-    def confirm(self, title: str, question: str, path: str) -> None:
+    def confirm(self, title: str, question: str, path: str, progress: str = "다시 시작하는 중…") -> None:
         boot = None
 
         def go() -> None:
             nonlocal boot
             boot = self.server_boot  # Before asking: the server may be back sooner than its answer.
-            self.show_screen(title, None, note("다시 시작하는 중…"))
+            self.show_screen(title, None, note(progress))
             self.busy = True
             self.ask(f"device/{path}", done, {})
 
