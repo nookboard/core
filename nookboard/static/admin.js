@@ -2,6 +2,8 @@ const $ = (id) => document.getElementById(id);
 
 let state; // Last state from the server.
 let draft; // The parts of the state being edited; see draftOf.
+let store = null; // Plugins in the store, once loaded.
+let storeStatus = "";
 
 function h(tag, props = {}, ...children) {
   const el = Object.assign(document.createElement(tag), props);
@@ -73,6 +75,10 @@ function deviceName() {
 }
 
 function showPairing() {
+  toggleMenu(false);
+  document.body.classList.remove("ready", "with-preview");
+  $("menu").hidden = true;
+  $("title").textContent = "Nookboard";
   $("admin").hidden = true;
   $("save-bar").hidden = true;
   $("pair").hidden = false;
@@ -108,7 +114,9 @@ async function load() {
   accept(await api("GET", "/api/admin/state"));
   $("pair").hidden = true;
   $("admin").hidden = false;
-  fitPreview(); // The page had no width to measure while it was hidden.
+  $("menu").hidden = false;
+  document.body.classList.add("ready");
+  showView();
   loadPreview();
 }
 
@@ -116,6 +124,52 @@ function changed() {
   $("save-bar").hidden = !isDirty();
   updatePreview();
 }
+
+// --- Sidebar -------------------------------------------------------------
+
+const views = [...document.querySelectorAll("[data-view]")];
+const links = [...document.querySelectorAll("#sidebar a")];
+
+function toggleMenu(open) {
+  document.body.classList.toggle("menu-open", open);
+  $("backdrop").hidden = !open;
+  $("menu").setAttribute("aria-expanded", open);
+}
+
+// The address holds the open view, so the back button and reloading work.
+function showView() {
+  const name = location.hash.slice(1);
+  const view = views.find((other) => other.dataset.view === name) ?? views[0];
+  const link = links.find((other) => other.hash === `#${view.dataset.view}`);
+  for (const other of views) other.hidden = other !== view;
+  for (const other of links) other.removeAttribute("aria-current");
+  link.setAttribute("aria-current", "page");
+  $("title").textContent = link.firstChild.textContent.trim();
+  $("preview").hidden = !("preview" in view.dataset);
+  document.body.classList.toggle("with-preview", !$("preview").hidden);
+  toggleMenu(false);
+  scrollTo(0, 0);
+  fitPreview(); // It had no width to measure while it was hidden.
+  if (view.dataset.view === "store" && !store) loadStore();
+}
+
+function go(name) {
+  // Unlike setting location.hash, this sends no hashchange event that would scroll back to the top later.
+  if (location.hash !== `#${name}`) history.pushState(null, "", `#${name}`);
+  showView();
+}
+
+$("menu").onclick = () => {
+  toggleMenu(true);
+  links.find((link) => link.hasAttribute("aria-current")).focus();
+};
+$("backdrop").onclick = () => toggleMenu(false);
+$("sidebar").onclick = (event) => event.target.closest("a") && toggleMenu(false);
+window.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape" || !document.body.classList.contains("menu-open")) return;
+  toggleMenu(false);
+  $("menu").focus();
+});
 
 // --- Preview -------------------------------------------------------------
 
@@ -137,17 +191,19 @@ function previewSize() {
 }
 
 function fitPreview() {
-  if (!state) return;
+  if (!state || !$("preview").clientWidth) return;
   const [width, height] = previewSize();
-  const zoom = Math.min($("preview").clientWidth - 32, 640) / width;
-  const fit = Math.min(zoom, (innerHeight * 0.35) / height);
+  const beside = matchMedia("(min-width: 1200px)").matches; // Next to the settings instead of above them.
+  const zoom = Math.min($("preview").clientWidth - 32, beside ? 960 : 640) / width;
+  const fit = Math.min(zoom, (innerHeight * (beside ? 0.7 : 0.35)) / height);
   Object.assign(frame.style, { width: `${width}px`, height: `${height}px`, transform: `scale(${fit})` });
   Object.assign($("preview-stage").style, { width: `${width * fit}px`, height: `${height * fit}px` });
 }
 
 function loadPreview() {
   frameReady = false;
-  frame.src = state.preview;
+  // Setting src would add a history entry, and the back button would then only reload the preview.
+  frame.contentWindow.location.replace(new URL(state.preview, location.href).href);
 }
 
 function updatePreview() {
@@ -346,6 +402,93 @@ function requireSaved() {
   if (isDirty()) throw new Error("바꾼 설정을 먼저 저장하거나 취소하세요");
 }
 
+function newer(version, than) {
+  const [a, b] = [version, than].map((text) => text.split(".").map(Number));
+  if ([...a, ...b].some(Number.isNaN)) return version !== than;
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) > (b[i] ?? 0);
+  }
+  return false;
+}
+
+// The store's newer version of an installed plugin, if there is one.
+function updateFor(id) {
+  const current = pluginById(id);
+  const offered = store?.find((plugin) => plugin.id === id);
+  return current && offered && state.installed.includes(id) && newer(offered.version, current.version) ? offered : null;
+}
+
+function installButton(plugin, text) {
+  return button(text, guarded(async () => {
+    requireSaved();
+    toast(`${plugin.name} ${text} 중…`);
+    accept(await api("POST", `/api/admin/store/${encodeURIComponent(plugin.id)}`));
+    loadPreview();
+    toast(`${plugin.name} ${text}를 마쳤습니다`);
+  }), { className: "primary", title: `${plugin.name} ${text}` });
+}
+
+async function addToBoard(plugin) {
+  const page = [{ plugin: plugin.id, widget: plugin.widgets[0].id, settings: {} }];
+  draft.pages.push(page);
+  render();
+  go("pages");
+  $("page-list").lastElementChild.scrollIntoView({ block: "center" });
+  toast(`${plugin.name} 페이지를 추가했습니다. 저장하면 Pi 화면에 나타납니다`);
+  await sendPreview();
+  showInPreview(page);
+}
+
+async function loadStore(refresh = false) {
+  storeStatus = "스토어를 불러오는 중…";
+  renderStore();
+  try {
+    store = await api("GET", `/api/admin/store${refresh ? "?refresh=true" : ""}`);
+    storeStatus = "";
+  } catch (error) {
+    if (error.status === 401) return showPairing();
+    storeStatus = error.message;
+  }
+  render();
+}
+
+function storeCard(plugin) {
+  const current = pluginById(plugin.id);
+  const installed = state.installed.includes(plugin.id);
+  const actions = [];
+  if (installed && !current) actions.push(installButton(plugin, "다시 설치"));
+  else if (updateFor(plugin.id)) actions.push(installButton(plugin, "업데이트"));
+  else if (!current) actions.push(installButton(plugin, "설치"));
+  const placed = draft.pages.flat().some((item) => item.plugin === plugin.id);
+  if (current && !placed) actions.push(button("화면에 추가", () => addToBoard(current), { title: `${plugin.name} 화면에 추가` }));
+  if (installed) actions.push(removeButton(plugin.id, plugin.name));
+
+  const version = current && current.version !== plugin.version ? `${current.version} → ${plugin.version}` : plugin.version;
+  const status = installed ? " · 설치됨" : current ? " · 개발 폴더" : "";
+  const tile = h("span", { className: "tile", textContent: [...plugin.name][0] });
+  tile.setAttribute("aria-hidden", "true");
+  return h("li", { className: "app" },
+    h("div", { className: "row" }, tile,
+      h("div", { className: "grow" }, h("h3", { textContent: plugin.name }), h("p", { className: "hint", textContent: version + status }))),
+    ...(plugin.description ? [h("p", { textContent: plugin.description })] : []),
+    h("p", { className: "hint", textContent: `위젯: ${plugin.widgets.map((widget) => widget.name).join(", ")}` }),
+    h("div", { className: "actions" }, ...actions));
+}
+
+function renderStore() {
+  const query = $("store-search").value.trim().toLowerCase();
+  const found = (store ?? []).filter((plugin) =>
+    [plugin.id, plugin.name, plugin.description, ...plugin.widgets.map((widget) => widget.name)]
+      .some((text) => text.toLowerCase().includes(query)));
+  $("store-list").replaceChildren(...found.map(storeCard));
+  const empty = store && !found.length ? (query ? "검색 결과가 없습니다" : "아직 올라온 플러그인이 없습니다") : "";
+  $("store-status").textContent = storeStatus || empty;
+  const updates = state.installed.filter(updateFor).length;
+  $("update-count").textContent = updates;
+  $("update-count").ariaLabel = `업데이트 ${updates}개`;
+  $("update-count").hidden = !updates;
+}
+
 function pluginRow(plugin) {
   const toggle = h("input", { type: "checkbox", checked: !draft.disabled.includes(plugin.id) });
   toggle.onchange = () => {
@@ -354,9 +497,11 @@ function pluginRow(plugin) {
     render();
   };
   const removable = state.installed.includes(plugin.id);
+  const update = updateFor(plugin.id);
   const row = h("li", {}, h("div", { className: "row" },
     h("label", { className: "row grow" },
       h("span", { className: "grow", textContent: `${plugin.name} ${plugin.version}` }), toggle),
+    ...(update ? [installButton(update, "업데이트")] : []),
     ...(removable ? [removeButton(plugin.id, plugin.name)] : [])));
   const fields = schemaFields(plugin.settings, draft.plugin_settings[plugin.id]);
   if (fields.length) row.append(h("div", { className: "plugin-settings" }, ...fields));
@@ -380,16 +525,17 @@ function deviceRow(device) {
 function render() {
   $("config-error").hidden = !state.config_error;
   $("config-error").textContent = `설정 파일을 읽지 못해 기본 화면을 쓰고 있습니다.\n${state.config_error}`;
-  $("screen").replaceChildren(...screenFields());
-  $("pages").replaceChildren(...draft.pages.map(pageCard));
-  $("plugins").replaceChildren(
+  $("screen-fields").replaceChildren(...screenFields());
+  $("page-list").replaceChildren(...draft.pages.map(pageCard));
+  $("plugin-list").replaceChildren(
     ...state.plugins.map(pluginRow),
     ...Object.entries(state.plugin_errors).map(([id, error]) =>
       h("li", {}, h("div", { className: "row" }, h("span", { className: "grow", textContent: id }),
         ...(state.installed.includes(id) ? [removeButton(id, id)] : [])),
       h("p", { className: "hint warning", textContent: error }))),
   );
-  $("devices").replaceChildren(...state.devices.map(deviceRow));
+  $("device-list").replaceChildren(...state.devices.map(deviceRow));
+  renderStore();
   $("undo").disabled = !state.can_undo;
   changed();
 }
@@ -405,7 +551,10 @@ $("discard").onclick = () => accept(state);
 
 $("save").onclick = guarded(async () => {
   const invalid = $("admin").querySelector(":invalid");
-  if (invalid) return invalid.reportValidity();
+  if (invalid) {
+    go(invalid.closest("[data-view]").dataset.view); // The browser can only point at a visible field.
+    return invalid.reportValidity();
+  }
   try {
     accept(await api("PUT", "/api/admin/config", { revision: state.revision, ...draft }));
     toast("저장했습니다");
@@ -422,6 +571,9 @@ $("undo").onclick = guarded(async () => {
   toast("되돌렸습니다");
 });
 
+$("store-search").oninput = renderStore;
+$("store-refresh").onclick = guarded(() => loadStore(true));
+
 $("install").onclick = guarded(async () => {
   requireSaved();
   $("install-file").click();
@@ -436,7 +588,7 @@ $("install-file").onchange = guarded(async () => {
   accept(await api("POST", "/api/admin/plugins", file));
   loadPreview();
   const added = state.plugins.find((plugin) => !before.has(plugin.id));
-  toast(added ? `${added.name} 플러그인을 추가했습니다. 페이지에서 위젯을 넣어 보세요` : "플러그인을 업데이트했습니다");
+  toast(added ? `${added.name} 플러그인을 추가했습니다. 페이지 구성에서 위젯을 넣어 보세요` : "플러그인을 업데이트했습니다");
 });
 
 $("reload").onclick = guarded(async () => {
@@ -473,17 +625,23 @@ window.addEventListener("beforeunload", (event) => {
 
 // --- Start ---------------------------------------------------------------
 
+// A pairing link carries its code where the other links carry the view.
+const isCode = () => /^#\d{6}$/.test(location.hash);
+
 async function start() {
-  const code = location.hash.slice(1);
-  history.replaceState(null, "", location.pathname); // Keep the code out of the history.
+  const code = isCode() ? location.hash.slice(1) : null;
+  if (code) history.replaceState(null, "", location.pathname); // Keep the code out of the history.
   try {
     await load();
   } catch (error) {
     if (error.status !== 401) return toast(error.message);
     showPairing();
-    if (/^\d{6}$/.test(code)) await guarded(() => pair(code))();
+    if (code) await guarded(() => pair(code))();
   }
 }
 
-window.addEventListener("hashchange", start);
+window.addEventListener("hashchange", () => {
+  if (isCode()) start();
+  else if (!$("admin").hidden) showView();
+});
 start();

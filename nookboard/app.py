@@ -19,6 +19,7 @@ from .config import Config, ConfigStore, Placement
 from .install import MAX_UPLOAD, InstallError, install, installed, remove
 from .plugins import Registry, discover
 from .screen import Screen, ScreenControl, ScreenError
+from .store import STORE_URL, Store, StoreError
 
 STATIC = Path(__file__).parent / "static"
 COOKIE = "nookboard_device"
@@ -106,15 +107,19 @@ def denied(request: Request, devices: Devices, preview: str) -> str | None:
 
 
 def create_app(
-    plugins_dir: Path,
+    plugins_dir: Path | None,
     installed_dir: Path,
     config_path: Path,
     port: int = 8080,
     restart: Callable[[], None] = lambda: None,
     screen: ScreenControl | None = None,
+    store_url: str = STORE_URL,
 ) -> FastAPI:
+    """plugins_dir is a development folder: its plugins are loaded in place and never changed."""
     screen = screen or ScreenControl()
-    registry = discover(plugins_dir, installed_dir)
+    plugin_store = Store(store_url)
+    roots = [root for root in (plugins_dir, installed_dir) if root]
+    registry = discover(*roots)
     store = ConfigStore(config_path)
     devices = Devices(config_path.with_name("devices.json"))
     pairing = Pairing()
@@ -248,8 +253,12 @@ def create_app(
 
     def rescan() -> None:
         nonlocal registry, reloads
-        registry = discover(plugins_dir, installed_dir)
+        registry = discover(*roots)
         reloads += 1  # A page cannot replace a widget it already loaded, so the display must reload.
+
+    def reserved() -> set[str]:
+        """Every folder in the development folder, including one that is broken right now."""
+        return {p.name for p in plugins_dir.iterdir() if p.is_dir()} if plugins_dir else set()
 
     @app.get("/api/admin/state")
     async def admin_state(request: Request):
@@ -291,10 +300,26 @@ def create_app(
             data += chunk
             if len(data) > MAX_UPLOAD:
                 raise HTTPException(413, f"ZIP은 {MAX_UPLOAD // 2**20}MB까지 올릴 수 있습니다")
-        # Every bundled folder is reserved, including one that is broken right now.
-        reserved = {p.name for p in plugins_dir.iterdir() if p.is_dir()}
         try:
-            install(bytes(data), installed_dir, reserved)
+            install(bytes(data), installed_dir, reserved())
+        except InstallError as exc:
+            raise HTTPException(422, str(exc)) from None
+        rescan()
+        return await admin_view(request)
+
+    @app.get("/api/admin/store")
+    async def store_plugins(refresh: bool = False):
+        try:
+            return await plugin_store.plugins(refresh)
+        except StoreError as exc:
+            raise HTTPException(502, str(exc)) from None
+
+    @app.post("/api/admin/store/{plugin_id}")
+    async def install_from_store(plugin_id: str, request: Request):
+        try:
+            await plugin_store.install(plugin_id, installed_dir, reserved())
+        except StoreError as exc:
+            raise HTTPException(502, str(exc)) from None
         except InstallError as exc:
             raise HTTPException(422, str(exc)) from None
         rescan()

@@ -10,6 +10,7 @@ import segno
 import uvicorn
 
 from .app import create_app
+from .store import STORE_URL
 
 
 def run(args: argparse.Namespace) -> None:
@@ -20,7 +21,7 @@ def run(args: argparse.Namespace) -> None:
         restarting = True
         server.should_exit = True
 
-    app = create_app(args.plugins, args.installed, args.config, args.port, restart)
+    app = create_app(args.plugins, args.installed, args.config, args.port, restart, store_url=args.store)
     # proxy_headers would let a client on this machine choose its own address.
     server = uvicorn.Server(
         uvicorn.Config(
@@ -50,8 +51,9 @@ def pair(args: argparse.Namespace) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(prog="nookboard")
     parser.add_argument("command", nargs="?", choices=["run", "pair"], default="run")
-    parser.add_argument("--plugins", type=Path, default=Path("../plugins"))
+    parser.add_argument("--plugins", type=Path, help="development folder, loaded in place")
     parser.add_argument("--installed", type=Path, default=Path.home() / ".local/share/nookboard/plugins")
+    parser.add_argument("--store", default=STORE_URL, help="ZIP of the plugin repository")
     parser.add_argument("--config", type=Path, default=Path.home() / ".config/nookboard/config.json")
     parser.add_argument("--host", default="0.0.0.0")
     parser.add_argument("--port", type=int, default=8080)
@@ -59,7 +61,7 @@ def main() -> None:
     if args.command == "pair":
         pair(args)
         return
-    if not args.plugins.is_dir():
+    if args.plugins and not args.plugins.is_dir():
         parser.error(f"plugins folder not found: {args.plugins}")
     run(args)
 
