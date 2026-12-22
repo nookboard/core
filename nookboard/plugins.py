@@ -14,12 +14,11 @@ log = logging.getLogger(__name__)
 Id = Field(pattern=r"^[a-z][a-z0-9-]*$")
 
 
-class Widget(BaseModel):
+class Configurable(BaseModel):
+    """Something with settings, described by a JSON Schema."""
+
     model_config = ConfigDict(extra="forbid")
 
-    id: str = Id
-    name: str
-    module: str = Field(pattern=r"^[A-Za-z0-9_-]+\.js$")
     settings: dict[str, Any] = {}
 
     @field_validator("settings")
@@ -35,10 +34,18 @@ class Widget(BaseModel):
         props = self.settings.get("properties", {})
         return {key: spec["default"] for key, spec in props.items() if "default" in spec}
 
+    def errors(self, values: dict[str, Any]) -> list[str]:
+        found = Draft202012Validator(self.settings).iter_errors(self.defaults() | values)
+        return [f"{'.'.join(map(str, error.path))} {error.message}" for error in found]
 
-class Manifest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
 
+class Widget(Configurable):
+    id: str = Id
+    name: str
+    module: str = Field(pattern=r"^[A-Za-z0-9_-]+\.js$")
+
+
+class Manifest(Configurable):
     api: Literal[0]
     id: str = Id
     name: str
@@ -70,18 +77,27 @@ class Registry:
         return next((w for w in widgets if w.id == widget_id), None)
 
 
-def discover(root: Path) -> Registry:
+def load(folder: Path) -> Manifest:
+    manifest = Manifest.model_validate_json((folder / "manifest.json").read_bytes())
+    for widget in manifest.widgets:
+        if not (folder / "ui" / widget.module).is_file():
+            raise ValueError(f"missing ui/{widget.module}")
+    return manifest
+
+
+def discover(*roots: Path) -> Registry:
     """Load every <root>/*/manifest.json. A broken plugin never blocks the others."""
     registry = Registry()
-    for path in sorted(root.glob("*/manifest.json")):
+    for path in (path for root in roots for path in sorted(root.glob("*/manifest.json"))):
         folder = path.parent
+        if folder.name.startswith("."):
+            continue
         try:
-            manifest = Manifest.model_validate_json(path.read_bytes())
+            manifest = load(folder)
             if manifest.id != folder.name:
                 raise ValueError(f"id {manifest.id!r} must match folder name {folder.name!r}")
-            for widget in manifest.widgets:
-                if not (folder / "ui" / widget.module).is_file():
-                    raise ValueError(f"missing ui/{widget.module}")
+            if manifest.id in registry.plugins:
+                raise ValueError(f"id {manifest.id!r} is already used by another plugin")
         except (OSError, ValueError) as exc:
             log.warning("plugin %s skipped: %s", folder.name, exc)
             registry.errors[folder.name] = str(exc)

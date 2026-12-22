@@ -55,6 +55,10 @@ button {
   background: var(--nb-bg);
 }
 #pairing img { width: min(45vw, 80vh); image-rendering: pixelated; }
+@media (orientation: portrait) {
+  #pairing { flex-direction: column; text-align: center; }
+  #pairing img { width: min(70vw, 45vh); }
+}
 .pairing-text { min-width: 0; }
 .pairing-text p { margin: 0 0 .6rem; }
 .address { color: var(--nb-muted); overflow-wrap: anywhere; }

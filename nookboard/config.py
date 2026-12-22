@@ -8,6 +8,8 @@ from typing import Any
 
 from pydantic import BaseModel
 
+from .screen import Screen
+
 log = logging.getLogger(__name__)
 
 
@@ -32,6 +34,9 @@ class Config(BaseModel):
     # None means "not arranged yet": every widget gets its own page.
     pages: list[list[Placement]] | None = None
     disabled: list[str] = []
+    plugin_settings: dict[str, dict[str, Any]] = {}
+    # None means "never changed here": the system's own screen setup is left alone.
+    screen: Screen | None = None
 
     @property
     def revision(self) -> str:
@@ -66,6 +71,6 @@ class ConfigStore:
         self.config = config
         self.error = None
 
-    def undo(self) -> None:
-        """Swap with the previous config, so undoing twice restores the latest one."""
-        self.save(self._read(self.backup))
+    def previous(self) -> Config:
+        """The config before the last save. Saving it swaps the two, so undo can be undone."""
+        return self._read(self.backup)

@@ -40,6 +40,25 @@ input[type="checkbox"] { flex: none; width: 24px; min-height: 24px; accent-color
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 #pair-form { display: grid; gap: .75rem; max-width: 20rem; }
 #code { font-size: 1.5rem; letter-spacing: .2em; }
+#preview {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  margin: 0 -1rem;
+  padding: .5rem 1rem;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg);
+}
+#preview h2 { margin: 0; }
+#preview select { width: auto; }
+#preview-stage { position: relative; margin: .5rem auto 0; }
+#preview-frame {
+  position: absolute;
+  inset: 0 auto auto 0;
+  border: 0;
+  outline: 1px solid var(--line);
+  transform-origin: 0 0;
+}
 .page { margin-bottom: 1rem; padding: 1rem; border-radius: 12px; background: var(--panel); }
 .row { display: flex; align-items: center; gap: .5rem; }
 .row > .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
@@ -49,6 +68,7 @@ input[type="checkbox"] { flex: none; width: 24px; min-height: 24px; accent-color
 .field { display: grid; gap: .25rem; margin-top: .75rem; }
 .field.toggle { display: flex; align-items: center; justify-content: space-between; min-height: 44px; margin-top: .25rem; }
 li { padding: .5rem 0; border-bottom: 1px solid var(--line); }
+.plugin-settings { padding: 0 0 .5rem 1rem; }
 #devices, #plugins { margin-bottom: 1rem; }
 .hint { margin: .25rem 0; color: var(--muted); font-size: .875rem; }
 .warning { color: var(--danger); white-space: pre-line; overflow-wrap: anywhere; }

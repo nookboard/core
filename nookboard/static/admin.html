@@ -13,7 +13,7 @@
 
   <main id="pair" hidden>
     <h2>이 기기 등록</h2>
-    <p>Pi 화면을 끝까지 넘겨 ‘폰으로 설정하기’를 누르면 코드가 나옵니다.</p>
+    <p>Pi 화면의 오른쪽 위 모서리를 두 번 터치하면 코드가 나옵니다.</p>
     <form id="pair-form">
       <label for="code">6자리 코드</label>
       <input id="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required>
@@ -23,14 +23,31 @@
 
   <main id="admin" hidden>
     <p id="config-error" class="warning" hidden></p>
+    <section id="preview">
+      <div class="row">
+        <h2 class="grow">미리보기</h2>
+        <select id="preview-size" aria-label="미리보기 크기"></select>
+      </div>
+      <div id="preview-stage">
+        <iframe id="preview-frame" title="Pi 화면 미리보기" sandbox="allow-scripts"></iframe>
+      </div>
+      <p id="preview-status" class="hint" role="status"></p>
+    </section>
     <section>
-      <h2>화면</h2>
+      <h2>기기 화면</h2>
+      <div id="screen"></div>
+    </section>
+    <section>
+      <h2>페이지</h2>
       <div id="pages"></div>
       <button id="add-page" type="button">페이지 추가</button>
     </section>
     <section>
       <h2>플러그인</h2>
       <ul id="plugins"></ul>
+      <button id="install" type="button">플러그인 추가 (ZIP)</button>
+      <input id="install-file" type="file" accept=".zip,application/zip" hidden>
+      <p class="hint">플러그인은 Pi 화면에서 그대로 실행됩니다. 믿을 수 있는 것만 추가하세요.</p>
     </section>
     <section>
       <h2>등록된 기기</h2>
@@ -45,7 +62,7 @@
         <button id="reload" type="button">Pi 화면 새로고침</button>
         <button id="restart" type="button">Nookboard 다시 시작</button>
       </div>
-      <p class="hint">플러그인을 새로 넣거나 업데이트했다면 다시 시작하세요.</p>
+      <p class="hint">플러그인 폴더의 파일을 직접 고쳤다면 다시 시작하세요.</p>
     </section>
   </main>
 

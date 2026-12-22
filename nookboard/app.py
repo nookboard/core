@@ -1,7 +1,9 @@
 """HTTP app: the kiosk display, the admin page and the plugin files they load."""
 
+import asyncio
 import secrets
 from collections.abc import Callable
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -10,12 +12,13 @@ import segno
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
-from jsonschema import Draft202012Validator
 from pydantic import BaseModel, Field
 
 from .access import CODE_LIFETIME, Devices, Pairing, is_lan, is_local_name, is_loopback, lan_address
 from .config import Config, ConfigStore, Placement
+from .install import MAX_UPLOAD, InstallError, install, installed, remove
 from .plugins import Registry, discover
+from .screen import Screen, ScreenControl, ScreenError
 
 STATIC = Path(__file__).parent / "static"
 COOKIE = "nookboard_device"
@@ -26,10 +29,15 @@ class PairRequest(BaseModel):
     name: str = Field(min_length=1, max_length=60)
 
 
-class ConfigUpdate(BaseModel):
-    revision: str
+class Draft(BaseModel):
     pages: list[list[Placement]]
     disabled: list[str]
+    plugin_settings: dict[str, dict[str, Any]]
+
+
+class ConfigUpdate(Draft):
+    revision: str
+    screen: Screen | None
 
 
 def effective_pages(config: Config, registry: Registry) -> list[list[Placement]]:
@@ -45,39 +53,39 @@ def effective_pages(config: Config, registry: Registry) -> list[list[Placement]]
 def layout(config: Config, registry: Registry) -> list[list[dict[str, Any]]]:
     """Resolve pages for the display, leaving out disabled plugins and empty pages."""
     pages = [
-        [resolve(item, registry) for item in page if item.plugin not in config.disabled]
+        [resolve(item, config, registry) for item in page if item.plugin not in config.disabled]
         for page in effective_pages(config, registry)
     ]
     return [page for page in pages if page]
 
 
-def resolve(item: Placement, registry: Registry) -> dict[str, Any]:
+def resolve(item: Placement, config: Config, registry: Registry) -> dict[str, Any]:
+    plugin = registry.plugins.get(item.plugin)
     widget = registry.widget(item.plugin, item.widget)
     base = {"plugin": item.plugin, "widget": item.widget}
-    if widget is None:
+    if plugin is None or widget is None:
         return base | {"error": "not available"}
     return base | {
         "module": f"/plugins/{item.plugin}/{widget.module}",
         "settings": widget.defaults() | item.settings,
+        "plugin_settings": plugin.manifest.defaults() | config.plugin_settings.get(item.plugin, {}),
     }
 
 
-def settings_errors(pages: list[list[Placement]], registry: Registry) -> list[str]:
+def settings_errors(draft: Draft, registry: Registry) -> list[str]:
+    # A missing plugin may come back later, so its settings are kept as they are.
     errors = []
-    for number, page in enumerate(pages, 1):
+    for number, page in enumerate(draft.pages, 1):
         for item in page:
-            # A missing plugin may come back later, so its settings are kept as they are.
-            widget = registry.widget(item.plugin, item.widget)
-            if widget is None:
-                continue
-            settings = widget.defaults() | item.settings
-            for error in Draft202012Validator(widget.settings).iter_errors(settings):
-                field = ".".join(map(str, error.path))
-                errors.append(f"{number}페이지 {widget.name}: {field} {error.message}")
+            if widget := registry.widget(item.plugin, item.widget):
+                errors += [f"{number}페이지 {widget.name}: {e}" for e in widget.errors(item.settings)]
+    for plugin_id, values in draft.plugin_settings.items():
+        if plugin := registry.plugins.get(plugin_id):
+            errors += [f"{plugin.manifest.name}: {e}" for e in plugin.manifest.errors(values)]
     return errors
 
 
-def denied(request: Request, devices: Devices) -> str | None:
+def denied(request: Request, devices: Devices, preview: str) -> str | None:
     """Return why a request is refused, or None. Paths not listed here need a paired device."""
     client = request.client.host if request.client else ""
     if not is_lan(client) or not is_local_name(request.url.hostname or ""):
@@ -89,6 +97,8 @@ def denied(request: Request, devices: Devices) -> str | None:
     path = request.scope["path"]
     if path in ("/", "/admin", "/api/pair") or path.startswith("/static/"):
         return None
+    if request.method == "GET" and path.startswith(f"{preview}/"):
+        return None
     if is_loopback(client) and (path == "/display" or path.startswith(("/api/display/", "/plugins/"))):
         return None
     request.state.device = devices.find(request.cookies.get(COOKIE))
@@ -97,22 +107,37 @@ def denied(request: Request, devices: Devices) -> str | None:
 
 def create_app(
     plugins_dir: Path,
+    installed_dir: Path,
     config_path: Path,
     port: int = 8080,
     restart: Callable[[], None] = lambda: None,
+    screen: ScreenControl | None = None,
 ) -> FastAPI:
-    registry = discover(plugins_dir)
+    screen = screen or ScreenControl()
+    registry = discover(plugins_dir, installed_dir)
     store = ConfigStore(config_path)
     devices = Devices(config_path.with_name("devices.json"))
     pairing = Pairing()
     boot = secrets.token_hex(4)
     reloads = 0
+    # Previews run plugin code in a sandboxed frame, which sends no cookies. This path stands in for
+    # them and opens only the display page and plugin files, never the admin API.
+    preview = f"/preview/{secrets.token_urlsafe(16)}"
+    # Changing the screen takes a moment, and no other change may slip in meanwhile.
+    changing = asyncio.Lock()
 
-    app = FastAPI(title="Nookboard", docs_url=None, redoc_url=None, openapi_url=None)
+    @asynccontextmanager
+    async def lifespan(_: FastAPI):
+        task = asyncio.create_task(screen.apply_at_startup(store.config.screen)) if store.config.screen else None
+        yield
+        if task:
+            task.cancel()
+
+    app = FastAPI(title="Nookboard", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 
     @app.middleware("http")
     async def guard(request: Request, call_next):
-        reason = denied(request, devices)
+        reason = denied(request, devices, preview)
         if reason:
             response = JSONResponse({"detail": reason}, 401 if reason == "device not paired" else 403)
         else:
@@ -120,9 +145,11 @@ def create_app(
         # Always revalidate, or updated plugins would keep running from the browser cache.
         response.headers["Cache-Control"] = "no-cache"
         response.headers["X-Content-Type-Options"] = "nosniff"
+        if not reason and request.scope["path"].startswith(("/static/", "/preview/")):
+            response.headers["Access-Control-Allow-Origin"] = "*"  # A sandboxed frame has no origin.
         return response
 
-    # Handlers are async so they all run on one thread and never race on the state above.
+    # Handlers are async so they all run on one thread. Those that wait for the screen hold the lock.
 
     @app.get("/")
     async def index(request: Request):
@@ -131,6 +158,12 @@ def create_app(
     @app.get("/display")
     async def display():
         return FileResponse(STATIC / "display.html")
+
+    @app.get(f"{preview}/display")
+    async def preview_display():
+        # Also sandboxed when opened outside the admin page's frame.
+        csp = "sandbox allow-scripts; frame-ancestors 'self'"
+        return FileResponse(STATIC / "display.html", headers={"Content-Security-Policy": csp})
 
     @app.get("/admin")
     async def admin():
@@ -174,43 +207,115 @@ def create_app(
             COOKIE, devices.add(body.name), max_age=365 * 86400, httponly=True, samesite="strict"
         )
 
-    def admin_view(request: Request) -> dict[str, Any]:
+    async def admin_view(request: Request) -> dict[str, Any]:
+        try:
+            display, display_error = await screen.read(), None
+        except ScreenError as exc:
+            display, display_error = None, str(exc)
         return {
             "boot": boot,
             "revision": store.config.revision,
             "pages": effective_pages(store.config, registry),
             "disabled": store.config.disabled,
+            "plugin_settings": store.config.plugin_settings,
+            "screen": store.config.screen,
+            "display": display,
+            "display_error": display_error,
+            "preview": f"{preview}/display",
             "can_undo": store.can_undo,
             "config_error": store.error,
             "plugins": [p.manifest for p in registry.plugins.values()],
             "plugin_errors": registry.errors,
+            "installed": installed(installed_dir),
             "devices": [
                 d.model_dump(exclude={"token_hash"}) | {"current": d is request.state.device}
                 for d in devices.items
             ],
         }
 
+    async def change_config(config: Config) -> None:
+        """Save a config, once the screen has accepted its part of it."""
+        if config.screen and config.screen != store.config.screen:
+            try:
+                before = (await screen.read()).current
+                await screen.apply(config.screen)
+            except ScreenError as exc:
+                raise HTTPException(503, str(exc)) from None
+            if store.config.screen is None:
+                # Undo needs to know what the system had before the first change.
+                store.config = store.config.model_copy(update={"screen": before})
+        store.save(config)
+
+    def rescan() -> None:
+        nonlocal registry, reloads
+        registry = discover(plugins_dir, installed_dir)
+        reloads += 1  # A page cannot replace a widget it already loaded, so the display must reload.
+
     @app.get("/api/admin/state")
     async def admin_state(request: Request):
-        return admin_view(request)
+        return await admin_view(request)
 
     @app.put("/api/admin/config")
     async def save_config(body: ConfigUpdate, request: Request):
-        if body.revision != store.config.revision:
-            raise HTTPException(409, "다른 기기에서 설정을 먼저 바꿨습니다")
-        errors = settings_errors(body.pages, registry)
+        async with changing:
+            if body.revision != store.config.revision:
+                raise HTTPException(409, "다른 기기에서 설정을 먼저 바꿨습니다")
+            errors = settings_errors(body, registry)
+            if errors:
+                raise HTTPException(422, "\n".join(errors))
+            await change_config(Config(**body.model_dump(exclude={"revision"})))
+        return await admin_view(request)
+
+    @app.post("/api/admin/preview")
+    async def preview_pages(body: Draft):
+        """Resolve an unsaved draft the same way the display would show it."""
+        errors = settings_errors(body, registry)
         if errors:
             raise HTTPException(422, "\n".join(errors))
-        store.save(Config(pages=body.pages, disabled=body.disabled))
-        return admin_view(request)
+        return layout(Config(**body.model_dump()), registry)
 
     @app.post("/api/admin/undo")
     async def undo(request: Request):
+        async with changing:
+            try:
+                previous = store.previous()
+            except (OSError, ValueError):
+                raise HTTPException(409, "되돌릴 설정이 없습니다") from None
+            await change_config(previous)
+        return await admin_view(request)
+
+    @app.post("/api/admin/plugins")
+    async def install_plugin(request: Request):
+        data = bytearray()
+        async for chunk in request.stream():
+            data += chunk
+            if len(data) > MAX_UPLOAD:
+                raise HTTPException(413, f"ZIP은 {MAX_UPLOAD // 2**20}MB까지 올릴 수 있습니다")
+        # Every bundled folder is reserved, including one that is broken right now.
+        reserved = {p.name for p in plugins_dir.iterdir() if p.is_dir()}
         try:
-            store.undo()
-        except (OSError, ValueError):
-            raise HTTPException(409, "되돌릴 설정이 없습니다") from None
-        return admin_view(request)
+            install(bytes(data), installed_dir, reserved)
+        except InstallError as exc:
+            raise HTTPException(422, str(exc)) from None
+        rescan()
+        return await admin_view(request)
+
+    @app.delete("/api/admin/plugins/{plugin_id}")
+    async def remove_plugin(plugin_id: str, request: Request):
+        async with changing:
+            if not remove(installed_dir, plugin_id):
+                raise HTTPException(404, "설치한 플러그인이 아닙니다")
+            rescan()
+            config = store.config
+            pages = config.pages and [[i for i in page if i.plugin != plugin_id] for page in config.pages]
+            cleaned = config.model_copy(update={
+                "pages": pages,
+                "disabled": [i for i in config.disabled if i != plugin_id],
+                "plugin_settings": {k: v for k, v in config.plugin_settings.items() if k != plugin_id},
+            })
+            if cleaned != config:
+                store.save(cleaned)
+        return await admin_view(request)
 
     @app.delete("/api/admin/devices/{device_id}", status_code=204)
     async def remove_device(device_id: str):
@@ -226,8 +331,14 @@ def create_app(
     async def restart_server():
         restart()
 
-    # Only ui/ is served, so other plugin files never reach the browser.
-    for plugin in registry.plugins.values():
-        app.mount(f"/plugins/{plugin.manifest.id}", StaticFiles(directory=plugin.path / "ui"))
+    @app.get("/plugins/{plugin_id}/{path:path}")
+    @app.get(f"{preview}/plugins/{{plugin_id}}/{{path:path}}")
+    async def plugin_file(plugin_id: str, path: str, request: Request):
+        # Only ui/ is served, so other plugin files never reach the browser.
+        plugin = registry.plugins.get(plugin_id)
+        if plugin is None:
+            raise HTTPException(404)
+        return await StaticFiles(directory=plugin.path / "ui").get_response(path, request.scope)
+
     app.mount("/static", StaticFiles(directory=STATIC))
     return app
