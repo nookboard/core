@@ -1,0 +1,7 @@
+bubblewrap
+gir1.2-gtk-4.0
+grim
+python3-gi-cairo
+python3-venv
+wlr-randr
+woff2

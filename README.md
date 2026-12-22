@@ -4,7 +4,33 @@
 
 > 초기 단계입니다. Pi 화면과 관리 화면(`/admin`)이 있습니다. 플러그인은 화면을 보여 줄 수 있고, 터치에 반응하는 기능은 아직 없습니다.
 
-## 실행
+## 설치
+
+Raspberry Pi OS 데스크톱(labwc)과 자동 로그인을 기준으로 합니다.
+
+```bash
+sudo apt install gir1.2-gtk-4.0 python3-gi-cairo python3-venv woff2 wlr-randr grim bubblewrap
+mkdir -p /tmp/nookboard
+curl -fL https://github.com/nookboard/core/releases/latest/download/nookboard.tar.gz | tar xz -C /tmp/nookboard
+(cd /tmp/nookboard && python3 -m nookboard.updater)
+```
+
+서버가 바로 시작되고, 다음 로그인부터 Pi 화면도 함께 시작됩니다. 처음에는 플러그인이 없으니 관리 화면의 스토어에서 설치하세요.
+
+## 업데이트
+
+```bash
+cd ~/.local/share/nookboard/core/current
+python3 -m nookboard.updater          # 최신 버전으로
+python3 -m nookboard.updater --back   # 바로 전 버전으로
+```
+
+버전마다 `~/.local/share/nookboard/core/<버전>/`에 따로 설치하고 `current` 링크만 바꿉니다. 바로 전 버전 하나를 남겨 둡니다.
+새 버전의 서버가 응답하지 않거나 Pi 화면이 뜨지 않으면 설정까지 이전 상태로 되돌립니다.
+`--back`은 지금 설정을 유지하되, 이전 버전이 그 설정을 읽지 못하면 업데이트하기 전의 설정을 씁니다.
+플러그인은 바꾸지 않습니다. 각 버전의 `config-before/`에는 비밀값을 포함한 설정이 복사되니 이 폴더도 공유하지 마세요.
+
+## 개발 폴더에서 실행
 
 `core` 저장소를 받은 폴더에서:
 
@@ -14,18 +40,14 @@ python3 -m venv .venv
 .venv/bin/nookboard
 ```
 
-서버가 뜬 뒤 다른 터미널에서 `./deploy/native.sh`로 Pi 화면을 띄웁니다. 필요한 패키지는 [아래](#pi-화면에-자동으로-띄우기)에 있습니다. 처음에는 플러그인이 없으니 관리 화면의 스토어에서 설치하세요.
+서버가 뜬 뒤 다른 터미널에서 `./deploy/native.sh`로 Pi 화면을 띄웁니다. 필요한 패키지는 [설치](#설치)에 있습니다.
 
-## Pi 화면에 자동으로 띄우기
+로그인할 때 배포판 대신 개발 폴더를 실행하려면 `./deploy/install.sh`를 실행하고 다시 로그인합니다.
+배포판으로 돌아가려면 `~/.local/share/nookboard/core/current/deploy/install.sh`를 실행합니다.
 
-Raspberry Pi OS 데스크톱(labwc)과 자동 로그인을 기준으로 합니다.
+## Pi 화면
 
-```bash
-sudo apt install gir1.2-gtk-4.0 python3-gi-cairo woff2 wlr-randr grim bubblewrap
-./deploy/install.sh
-```
-
-다음 로그인부터 서버와 전체 화면이 함께 시작됩니다. 데스크톱으로 나가려면 SSH에서 화면만 끕니다.
+로그인하면 서버와 전체 화면이 함께 시작됩니다. 데스크톱으로 나가려면 SSH에서 화면만 끕니다.
 
 ```bash
 systemctl --user stop nookboard-kiosk
@@ -67,7 +89,8 @@ SSH에서 직접 실행한 서버에서는 거부될 수 있습니다.
 Pi 화면을 쓸 수 없으면 서버가 실행 중일 때 SSH에서 코드를 띄웁니다.
 
 ```bash
-.venv/bin/nookboard pair
+cd ~/.local/share/nookboard/core/current
+.venv/bin/python -m nookboard pair
 ```
 
 설정은 `~/.config/nookboard/`에 저장됩니다. `config.json.bak`은 직전 설정, `devices.json`은 등록된 기기,
@@ -79,7 +102,7 @@ Pi 화면을 쓸 수 없으면 서버가 실행 중일 때 SSH에서 코드를 �
 
 스토어는 공개 저장소 [nookboard/plugins](https://github.com/nookboard/plugins)의 `main` 브랜치를 그대로 읽습니다.
 최상위 폴더 하나가 플러그인 하나이고, 따로 관리하는 목록 파일은 없습니다. 새 폴더를 `main`에 합치면 스토어에 나타나고,
-`manifest.json`의 `version`을 올리면 업데이트로 표시됩니다. 목록은 10분 동안 재사용하며 새로고침 버튼으로 바로 갱신합니다.
+`manifest.json`의 `version`을 올리면 업데이트로 표시됩니다. 더 새 코어가 필요한 플러그인은 안내만 나오고 설치되지 않습니다. 목록은 10분 동안 재사용하며 새로고침 버튼으로 바로 갱신합니다.
 
 다른 저장소를 쓰려면 ZIP 주소를 넘깁니다. 로그인이 필요한 비공개 저장소는 지원하지 않습니다.
 
@@ -107,9 +130,19 @@ Pi 화면을 쓸 수 없으면 서버가 실행 중일 때 SSH에서 코드를 �
 .venv/bin/pytest
 ```
 
+## 배포
+
+1. `nookboard/__init__.py`의 버전을 올립니다. 의존성이 바뀌었으면 `requirements.txt`를, 필요한 apt 패키지가 바뀌었으면 `deploy/packages.txt`를 고칩니다.
+2. 테스트를 통과한 커밋을 `main`에 올립니다.
+3. `./deploy/release.py "바뀐 내용"`을 실행하면 `dist/`에 파일을 만들고, GitHub에 올리는 명령을 보여 줍니다.
+
+`python -m nookboard check`와 `/api/device/health`는 다른 버전의 업데이터도 쓰므로 동작을 바꾸지 마세요.
+
 ## 다음 단계
 
 1. Home Assistant 플러그인
 2. 플러그인 백엔드로 명령 전송
+
+코어의 버전은 `nookboard/__init__.py`에 있습니다. 플러그인이 쓸 수 있는 기능을 추가하면 올리세요.
 
 플러그인 작성법은 [docs/plugin-api.md](docs/plugin-api.md)를 참고하세요.

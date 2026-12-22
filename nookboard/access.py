@@ -115,11 +115,13 @@ class Devices:
     def __init__(self, path: Path):
         self.path = path
         self.items: list[Device] = []
+        self.error: str | None = None
         if path.exists():
             try:
                 self.items = self._adapter.validate_json(path.read_bytes())
             except (OSError, ValueError) as exc:
                 log.error("devices %s ignored: %s", path, exc)
+                self.error = str(exc)
 
     def _save(self, items: list[Device]) -> None:
         write_private(self.path, json.dumps([d.model_dump() for d in items], ensure_ascii=False, indent=2))

@@ -6,8 +6,9 @@ from pathlib import Path
 from typing import Annotated, Any, Literal
 
 from jsonschema import Draft202012Validator, SchemaError
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
+from . import __version__, numbers
 from .fonts import FONTS
 
 log = logging.getLogger(__name__)
@@ -80,14 +81,33 @@ class BackendInfo(BaseModel):
     entry: str = Field(pattern=r"^[A-Za-z0-9_-]+\.py$")
 
 
-class Manifest(Configurable):
-    """See docs/plugin-api.md."""
+class About(BaseModel):
+    """The part of a manifest that every version of the core can read. Never change what these fields mean."""
 
-    api: Literal[1]
     id: str = Id
     name: str
     version: str
     description: str = ""
+    core: str | None = Field(default=None, pattern=r"^[0-9]+\.[0-9]+\.[0-9]+$")  # The oldest core it works with.
+
+
+class Unsupported(About):
+    """A plugin that needs a newer core."""
+
+    blocked: str  # Why it cannot be installed.
+
+
+class CoreTooOld(ValueError):
+    def __init__(self, about: About):
+        message = f"Nookboard {about.core} 이상이 필요합니다. 지금 버전은 {__version__}입니다"
+        super().__init__(message)
+        self.plugin = Unsupported(**about.model_dump(), blocked=message)
+
+
+class Manifest(About, Configurable):
+    """See docs/plugin-api.md."""
+
+    api: Literal[1]
     backend: BackendInfo
     permissions: Permissions = Permissions()
     widgets: list[WidgetInfo] = Field(min_length=1)
@@ -124,8 +144,20 @@ class Registry:
         return next((w for w in widgets if w.id == widget_id), None)
 
 
+def read_manifest(data: bytes) -> Manifest:
+    """Check the core version first: a plugin for a newer core may use fields that this one does not know."""
+    try:
+        about = About.model_validate_json(data)
+    except ValidationError:
+        pass  # The full check below reports this along with everything else.
+    else:
+        if about.core and numbers(about.core) > numbers(__version__):
+            raise CoreTooOld(about)
+    return Manifest.model_validate_json(data)
+
+
 def load(folder: Path) -> Manifest:
-    manifest = Manifest.model_validate_json((folder / "manifest.json").read_bytes())
+    manifest = read_manifest((folder / "manifest.json").read_bytes())
     if not (folder / manifest.entry).is_file():
         raise ValueError(f"missing {manifest.entry}")
     return manifest

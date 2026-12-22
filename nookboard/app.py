@@ -18,6 +18,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from . import __version__
 from .access import CODE_LIFETIME, Devices, Pairing, is_lan, is_local_name, is_loopback, lan_address, screen_token
 from .backends import Backend, Backends, Launch
 from .config import Config, ConfigStore, Placement
@@ -205,6 +206,7 @@ def create_app(
     backends = Backends()
     pictures = Preview(backends)
     boot = secrets.token_hex(4)
+    displayed = False  # Whether the Pi's screen has asked for its pages.
     # Changing the screen takes a moment, and no other change may slip in meanwhile.
     changing = asyncio.Lock()
 
@@ -251,6 +253,8 @@ def create_app(
 
     @app.get("/api/display/state")
     async def display_state():
+        nonlocal displayed
+        displayed = True
         return {
             "boot": boot,
             "loop": store.config.loop,
@@ -279,6 +283,11 @@ def create_app(
     @app.delete("/api/display/pairing", status_code=204)
     async def close_pairing():
         pairing.close()
+
+    @app.get("/api/device/health")
+    async def health():
+        """For the updater, also that of an older version."""
+        return {"version": __version__, "display": displayed}
 
     @app.get("/api/device/status")
     async def device_status():
@@ -345,6 +354,7 @@ def create_app(
             display, display_error = None, str(exc)
         return {
             "boot": boot,
+            "version": __version__,
             "revision": store.config.revision,
             "pages": effective_pages(store.config, registry),
             "loop": store.config.loop,

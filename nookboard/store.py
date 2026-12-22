@@ -10,7 +10,7 @@ import zipfile
 from pathlib import Path, PurePosixPath
 
 from .install import InstallError, install
-from .plugins import Manifest
+from .plugins import CoreTooOld, Manifest, Unsupported, read_manifest
 
 log = logging.getLogger(__name__)
 
@@ -20,6 +20,8 @@ MAX_DOWNLOAD = 20 * 2**20
 MAX_MANIFEST = 256 * 2**10
 MAX_AGE = 600
 TIMEOUT = 20
+
+Catalog = dict[str, tuple[Manifest | Unsupported, PurePosixPath]]
 
 
 class StoreError(Exception):
@@ -42,9 +44,9 @@ def download(url: str) -> bytes:
     return data
 
 
-def read_catalog(data: bytes) -> dict[str, tuple[Manifest, PurePosixPath]]:
+def read_catalog(data: bytes) -> Catalog:
     """Find <repository>/<id>/manifest.json files. A broken plugin never hides the others."""
-    catalog = {}
+    catalog: Catalog = {}
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
             names = set(archive.namelist())
@@ -56,10 +58,13 @@ def read_catalog(data: bytes) -> dict[str, tuple[Manifest, PurePosixPath]]:
                 try:
                     if info.file_size > MAX_MANIFEST:
                         raise ValueError("manifest.json is too large")
-                    manifest = Manifest.model_validate_json(archive.read(info))
+                    try:
+                        manifest = read_manifest(archive.read(info))
+                    except CoreTooOld as exc:
+                        manifest = exc.plugin
                     if manifest.id != folder.name:
                         raise ValueError(f"id {manifest.id!r} must match folder name")
-                    if f"{folder}/{manifest.entry}" not in names:
+                    if isinstance(manifest, Manifest) and f"{folder}/{manifest.entry}" not in names:
                         raise ValueError(f"missing {manifest.entry}")
                 except ValueError as exc:
                     log.warning("store plugin %s skipped: %s", folder.name, exc)
@@ -75,11 +80,11 @@ class Store:
     def __init__(self, url: str = STORE_URL):
         self.url = url
         self._data = b""
-        self._catalog: dict[str, tuple[Manifest, PurePosixPath]] | None = None
+        self._catalog: Catalog | None = None
         self._fetched = 0.0
         self._lock = asyncio.Lock()
 
-    async def plugins(self, refresh: bool = False) -> list[Manifest]:
+    async def plugins(self, refresh: bool = False) -> list[Manifest | Unsupported]:
         async with self._lock:
             if refresh or self._catalog is None or time.monotonic() - self._fetched > MAX_AGE:
                 data = await asyncio.to_thread(download, self.url)

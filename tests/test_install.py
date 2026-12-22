@@ -50,6 +50,8 @@ def test_installing_again_updates(board, tmp_path):
     {"name": "demo"},
     {"api": 99},
     {"api": 0},
+    {"core": "99.0.0"},
+    {"core": "latest"},
     {"code": None},
     {"extra": [("../escape.js", "")]},
     {"extra": [("other/manifest.json", "{}")]},
@@ -60,6 +62,17 @@ def test_bad_upload_changes_nothing(board, tmp_path, change):
     assert phone.post("/api/admin/plugins", content=b"not a zip").status_code == 422
     assert ids(phone.get("/api/admin/state").json()) == ["demo"]
     assert list(board.installed.iterdir()) == []
+
+
+@pytest.mark.parametrize("core", ["0.1.10", "0.2.0"])
+def test_plugin_for_this_or_an_older_core_is_installed(board, tmp_path, monkeypatch, core):
+    monkeypatch.setattr("nookboard.plugins.__version__", "0.2.0")
+    assert board.phone().post("/api/admin/plugins", content=pack(tmp_path, core=core)).status_code == 200
+
+
+def test_versions_are_compared_as_numbers(board, tmp_path, monkeypatch):
+    monkeypatch.setattr("nookboard.plugins.__version__", "0.10.0")
+    assert board.phone().post("/api/admin/plugins", content=pack(tmp_path, core="0.9.0")).status_code == 200
 
 
 def test_oversized_upload_is_refused(board):

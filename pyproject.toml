@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "nookboard"
-version = "0.1.0"
+dynamic = ["version"]
 description = "Plugin-based dashboard for small Raspberry Pi displays"
 requires-python = ">=3.11"
 dependencies = ["fastapi>=0.115", "uvicorn>=0.30", "pydantic>=2.7", "segno>=1.6", "jsonschema>=4.21"]
@@ -17,6 +17,9 @@ nookboard = "nookboard.__main__:main"
 
 [tool.setuptools]
 packages = ["nookboard", "nookboard.native"]
+
+[tool.setuptools.dynamic]
+version = { attr = "nookboard.__version__" }
 
 [tool.setuptools.package-data]
 nookboard = ["static/*", "static/fonts/*", "sdk/*"]

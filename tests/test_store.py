@@ -2,7 +2,9 @@ import json
 import zipfile
 
 import pytest
-from conftest import SETTINGS
+from conftest import SETTINGS, add_plugin
+
+from nookboard import __version__
 
 
 def publish(board, *plugins, extra=()):
@@ -69,6 +71,31 @@ def test_unknown_and_development_plugins_are_not_installed(board, name):
     publish(board, ("demo", "9.0.0"))
     assert board.phone().post(f"/api/admin/store/{name}").status_code == 422
     assert not list(board.installed.glob("*"))
+
+
+def test_plugin_for_a_newer_core_is_listed_but_not_installed(board):
+    phone = board.phone()
+    publish(board, ("clock", "0.1.0"))
+    phone.post("/api/admin/store/clock")
+
+    # A later core may know fields, and another API, that this one does not.
+    future = {"id": "clock", "name": "Clock", "version": "2.0.0", "core": "99.0.0", "api": 2, "sound": True}
+    publish(board, extra=[("plugins-main/clock/manifest.json", json.dumps(future))])
+    [offered] = phone.get("/api/admin/store?refresh=true").json()
+    assert (offered["id"], offered["version"]) == ("clock", "2.0.0")
+    assert "99.0.0" in offered["blocked"] and __version__ in offered["blocked"]
+
+    refused = phone.post("/api/admin/store/clock")
+    assert refused.status_code == 422 and "99.0.0" in refused.json()["detail"]
+    assert (board.installed / "clock/backend/main.py").read_text() == "# clock 0.1.0"
+
+
+def test_installed_plugin_says_when_the_core_became_too_old(board):
+    add_plugin(board.installed, "clock", core="99.0.0")
+    board.start()
+    state = board.phone().get("/api/admin/state").json()
+    assert "99.0.0" in state["plugin_errors"]["clock"]
+    assert state["version"] == __version__
 
 
 def test_unreachable_or_unreadable_store_is_reported(board):

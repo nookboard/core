@@ -651,11 +651,20 @@ function newer(version, than) {
   return false;
 }
 
-// The store's newer version of an installed plugin, if there is one.
-function updateFor(id) {
+// The store's newer version of an installed plugin, if there is one. It may need a newer core.
+function newerInStore(id) {
   const current = pluginById(id);
   const offered = store?.find((plugin) => plugin.id === id);
   return current && offered && state.installed.includes(id) && newer(offered.version, current.version) ? offered : null;
+}
+
+function updateFor(id) {
+  const offered = newerInStore(id);
+  return offered?.blocked ? null : offered;
+}
+
+function blockedNotice(plugin) {
+  return h("p", { className: "hint warning", textContent: plugin.blocked });
 }
 
 function installButton(plugin, text) {
@@ -690,9 +699,11 @@ function storeCard(plugin) {
   const current = pluginById(plugin.id);
   const installed = state.installed.includes(plugin.id);
   const actions = [];
-  if (installed && !current) actions.push(installButton(plugin, "다시 설치"));
-  else if (updateFor(plugin.id)) actions.push(installButton(plugin, "업데이트"));
-  else if (!current) actions.push(installButton(plugin, "설치"));
+  if (!plugin.blocked) {
+    if (installed && !current) actions.push(installButton(plugin, "다시 설치"));
+    else if (updateFor(plugin.id)) actions.push(installButton(plugin, "업데이트"));
+    else if (!current) actions.push(installButton(plugin, "설치"));
+  }
   const placed = draft.pages.flat().some((item) => item.plugin === plugin.id);
   if (current && !placed) actions.push(button("화면에 추가", () => addToBoard(current), { title: `${plugin.name} 화면에 추가` }));
 
@@ -704,15 +715,15 @@ function storeCard(plugin) {
     h("div", { className: "row" }, tile,
       h("div", { className: "grow" }, h("h3", { textContent: plugin.name }), h("p", { className: "hint", textContent: version + status }))),
     ...(plugin.description ? [h("p", { textContent: plugin.description })] : []),
-    ...(plugin.widgets.length > 1 ? [h("p", { className: "hint", textContent: `위젯: ${plugin.widgets.map((widget) => widget.name).join(", ")}` })] : []),
-    ...(current && !updateFor(plugin.id) ? [] : [backendNotice(plugin)]),
+    ...(plugin.widgets?.length > 1 ? [h("p", { className: "hint", textContent: `위젯: ${plugin.widgets.map((widget) => widget.name).join(", ")}` })] : []),
+    ...(plugin.blocked ? [blockedNotice(plugin)] : current && !updateFor(plugin.id) ? [] : [backendNotice(plugin)]),
     ...(actions.length ? [h("div", { className: "actions" }, ...actions)] : []));
 }
 
 function renderStore() {
   const query = $("store-search").value.trim().toLowerCase();
   const found = (store ?? []).filter((plugin) =>
-    [plugin.id, plugin.name, plugin.description, ...plugin.widgets.map((widget) => widget.name)]
+    [plugin.id, plugin.name, plugin.description, ...(plugin.widgets ?? []).map((widget) => widget.name)]
       .some((text) => text.toLowerCase().includes(query)));
   const rank = (plugin) => (updateFor(plugin.id) ? 0 : pluginById(plugin.id) ? 2 : 1); // What can be done comes first.
   $("store-list").replaceChildren(...found.sort((a, b) => rank(a) - rank(b)).map(storeCard));
@@ -821,7 +832,7 @@ function pluginRow(plugin) {
     render();
   };
   toggle.setAttribute("aria-label", `${plugin.name} 켜기`);
-  const update = updateFor(plugin.id);
+  const update = newerInStore(plugin.id);
   const status = h("p", { className: "hint" });
   status.dataset.backend = plugin.id;
   const more = [
@@ -831,7 +842,8 @@ function pluginRow(plugin) {
   ];
   return h("li", { className: "app" },
     h("label", { className: "row" }, h("div", { className: "grow" }, h("h3", { textContent: plugin.name }), status), toggle),
-    ...(update ? [installButton(update, "업데이트")] : []),
+    ...(update?.blocked ? [h("p", { className: "hint", textContent: `새 버전 ${update.version}` }), blockedNotice(update)] : []),
+    ...(update && !update.blocked ? [installButton(update, "업데이트")] : []),
     fold(`plugin ${plugin.id}`, "설정", more, state.backends[plugin.id]?.status === "setup"));
 }
 
@@ -869,6 +881,7 @@ function render() {
   $("device-list").replaceChildren(...state.devices.map(deviceRow));
   renderStore();
   $("undo").disabled = !state.can_undo;
+  $("version").textContent = `Nookboard ${state.version}`;
   changed();
   // The focused button was replaced, which would send keyboard users back to the top.
   if (focused && document.activeElement === document.body) {

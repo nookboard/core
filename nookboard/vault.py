@@ -19,12 +19,14 @@ class Vault:
     def __init__(self, path: Path):
         self.path = path
         self._items: dict[str, dict[str, str]] = {}
+        self.error: str | None = None
         if path.exists():
             try:
                 self._items = self._adapter.validate_json(path.read_bytes())
             except (OSError, ValueError) as exc:
                 # The error's own text could quote a secret.
-                log.error("secrets %s ignored: %s", path, type(exc).__name__)
+                self.error = type(exc).__name__
+                log.error("secrets %s ignored: %s", path, self.error)
 
     def values(self, plugin_id: str) -> dict[str, str]:
         return dict(self._items.get(plugin_id, {}))

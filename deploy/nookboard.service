@@ -3,7 +3,7 @@ Description=Nookboard server
 
 [Service]
 WorkingDirectory=@CORE@
-ExecStart=@CORE@/.venv/bin/nookboard
+ExecStart=@CORE@/.venv/bin/python -m nookboard
 Restart=on-failure
 RestartSec=5
 
