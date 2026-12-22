@@ -301,6 +301,17 @@ def test_sandbox(live, monkeypatch, network):
             }
 
 
+def test_backend_can_import_the_sdk_unless_it_has_its_own(live):
+    code = "from nookboard_plugin import Screen, begin, text\nstart, stop = begin()\n"
+    code += "Screen().show([text('{\"sdk\": true}', 5)])\nstop.wait()\n"
+    add_backend(live.board.plugins, "live", code)
+    add_backend(live.board.plugins, "own", SAY + "import nookboard_plugin\nsay(own=nookboard_plugin.OWN)\nsys.stdin.read()\n")
+    (live.board.plugins / "own/backend/nookboard_plugin.py").write_text("OWN = 1")
+    with live:
+        assert live.running() == {"sdk": True}
+        assert live.running("own") == {"own": 1}
+
+
 def test_missing_bubblewrap_is_explained(live, monkeypatch):
     monkeypatch.setattr(backends, "sandbox", lambda launch: ["bwrap-is-not-here"])
     add_backend(live.board.plugins, "live", ECHO)

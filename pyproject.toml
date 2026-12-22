@@ -19,4 +19,4 @@ nookboard = "nookboard.__main__:main"
 packages = ["nookboard", "nookboard.native"]
 
 [tool.setuptools.package-data]
-nookboard = ["static/*", "static/fonts/*"]
+nookboard = ["static/*", "static/fonts/*", "sdk/*"]

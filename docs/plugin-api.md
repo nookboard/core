@@ -99,8 +99,25 @@ while True:
 - 한 줄은 최대 64KB입니다. 문제가 생기면 `{"type": "error", "message": "..."}`를 보냅니다. 마지막 화면은 흐리게 남습니다.
 - stdin이 닫히면 3초 안에 끝내세요. 설정이 바뀌면 새 설정으로 다시 실행됩니다.
 - 관리 화면에서 미리 볼 때는 같은 플러그인이 다른 설정으로 하나 더 실행됩니다. 동시에 둘이 실행되어도 괜찮게 만드세요.
-- 표준 라이브러리만 쓸 수 있습니다. 홈 폴더와 다른 플러그인은 보이지 않고, 파일은 `/tmp`에만 쓸 수 있으며 끝나면 사라집니다.
+- 표준 라이브러리와 아래의 코어 모듈만 쓸 수 있습니다. 홈 폴더와 다른 플러그인은 보이지 않고, 파일은 `/tmp`에만 쓸 수 있으며 끝나면 사라집니다.
 - stderr와 JSON이 아닌 출력은 서버 로그에 남습니다. `journalctl --user -u nookboard -f`로 볼 수 있습니다.
+
+### 코어 모듈
+
+`nookboard_plugin`과 `nookboard_weather`는 코어가 제공하는 모듈입니다. 쓰지 않아도 됩니다.
+
+```python
+from nookboard_plugin import Screen, begin, column, text
+
+start, stop = begin()  # 시작 메시지와, 끝내야 할 때 켜지는 Event
+screen = Screen()
+while not stop.wait(5):
+    screen.show([column(text("안녕하세요", 10)) for _ in start["widgets"]])  # 바뀐 위젯만 보냄
+```
+
+`text`, `row`, `column`, `box`는 [화면 형식](view-format.md)의 요소를 만들고, `flap`, `CARD`, `SKY`, `GLYPHS`는 공식 플러그인의 테마입니다.
+`nookboard_weather`에는 날씨 지역의 좌표(`PLACES`, `place`)와 날씨 코드별 아이콘(`icon`)이 있습니다.
+`backend/`에 같은 이름의 파일이 있으면 그 파일을 씁니다.
 
 ### 비밀값
 

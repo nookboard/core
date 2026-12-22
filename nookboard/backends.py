@@ -12,6 +12,8 @@ from .views import check_view
 
 log = logging.getLogger(__name__)
 
+SDK = Path(__file__).parent / "sdk"  # What every backend can import.
+
 MAX_LINE = 64 * 2**10
 MAX_LOGGED = 500
 STOP_TIMEOUT = 3
@@ -53,8 +55,10 @@ def sandbox(launch: Launch) -> list[str]:
         args += ["--ro-bind-try", f"/etc/{name}", f"/etc/{name}"]
     args += ["--size", str(TMP_SIZE), "--tmpfs", "/tmp"]
     args += ["--ro-bind", str(launch.folder), "/app", "--chdir", "/app"]
-    # The system's Python, not the core's environment: backends get the standard library only.
-    return [*args, "/usr/bin/python3", "-E", "-s", "-B", "-u", f"/app/{launch.entry}"]
+    args += ["--ro-bind", str(SDK), "/sdk", "--setenv", "PYTHONPATH", "/sdk"]
+    # The system's Python, not the core's environment: backends get the standard library and the SDK.
+    # A plugin's own files come before the SDK.
+    return [*args, "/usr/bin/python3", "-s", "-B", "-u", f"/app/{launch.entry}"]
 
 
 async def _discard(stream: asyncio.StreamReader) -> None:
