@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Nookboard 설정</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/static/admin.css">
+  <script type="module" src="/static/admin.js"></script>
+</head>
+<body>
+  <header><h1>Nookboard</h1></header>
+
+  <main id="pair" hidden>
+    <h2>이 기기 등록</h2>
+    <p>Pi 화면을 끝까지 넘겨 ‘폰으로 설정하기’를 누르면 코드가 나옵니다.</p>
+    <form id="pair-form">
+      <label for="code">6자리 코드</label>
+      <input id="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required>
+      <button class="primary">등록</button>
+    </form>
+  </main>
+
+  <main id="admin" hidden>
+    <p id="config-error" class="warning" hidden></p>
+    <section>
+      <h2>화면</h2>
+      <div id="pages"></div>
+      <button id="add-page" type="button">페이지 추가</button>
+    </section>
+    <section>
+      <h2>플러그인</h2>
+      <ul id="plugins"></ul>
+    </section>
+    <section>
+      <h2>등록된 기기</h2>
+      <ul id="devices"></ul>
+      <button id="add-device" type="button">다른 기기 등록</button>
+      <div id="new-device" hidden></div>
+    </section>
+    <section>
+      <h2>관리</h2>
+      <div class="actions">
+        <button id="undo" type="button">이전 설정으로 되돌리기</button>
+        <button id="reload" type="button">Pi 화면 새로고침</button>
+        <button id="restart" type="button">Nookboard 다시 시작</button>
+      </div>
+      <p class="hint">플러그인을 새로 넣거나 업데이트했다면 다시 시작하세요.</p>
+    </section>
+  </main>
+
+  <footer id="save-bar" hidden>
+    <button id="discard" type="button">취소</button>
+    <button id="save" type="button" class="primary">저장</button>
+  </footer>
+  <p id="toast" role="status" hidden></p>
+</body>
+</html>

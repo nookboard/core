@@ -1,15 +1,18 @@
+const POLL_MS = 2000;
 const root = document.getElementById("pages");
+const offline = document.getElementById("offline");
+const pairingPanel = document.getElementById("pairing");
 
-function message(text) {
-  const el = document.createElement("p");
-  el.className = "message";
-  el.textContent = text;
+function element(tag, className, text) {
+  const el = document.createElement(tag);
+  if (className) el.className = className;
+  if (text) el.textContent = text;
   return el;
 }
 
 async function createWidget(item) {
   const label = `${item.plugin}/${item.widget}`;
-  if (item.error) return message(`${label}: ${item.error}`);
+  if (item.error) return element("p", "message", `${label}: ${item.error}`);
   try {
     const tag = `nb-${item.plugin}--${item.widget}`;
     if (!customElements.get(tag)) {
@@ -21,27 +24,116 @@ async function createWidget(item) {
     return el;
   } catch (error) {
     console.error(label, error);
-    return message(`${label}: failed to load`);
+    return element("p", "message", `${label}: failed to load`);
   }
 }
 
-async function loadLayout() {
-  for (;;) {
-    try {
-      const response = await fetch("/api/layout");
-      if (response.ok) return await response.json();
-    } catch {}
-    root.replaceChildren(message("서버에 연결하는 중…"));
-    await new Promise((resolve) => setTimeout(resolve, 3000));
-  }
+function connectPage() {
+  const page = element("section", "page");
+  const box = element("div");
+  const button = element("button", "", "폰으로 설정하기");
+  button.addEventListener("click", openPairing);
+  box.append(button);
+  page.append(box);
+  return page;
 }
 
-const { pages } = await loadLayout();
-const sections = [];
-for (const page of pages) {
-  const section = document.createElement("section");
-  section.className = "page";
-  for (const item of page) section.append(await createWidget(item));
-  sections.push(section);
+async function render(pages) {
+  const sections = [];
+  for (const page of pages) {
+    const section = element("section", "page");
+    for (const item of page) section.append(await createWidget(item));
+    sections.push(section);
+  }
+  const position = root.scrollLeft;
+  root.replaceChildren(...sections, connectPage());
+  root.scrollTo({ left: position, behavior: "instant" });
 }
-root.replaceChildren(...(sections.length ? sections : [message("설치된 플러그인이 없습니다")]));
+
+// Some touchscreens are set up to act as a mouse, which cannot swipe-scroll.
+// Jump a whole page at once: small SPI screens are too slow to animate it.
+const SWIPE_PX = 40;
+let dragStart = null;
+let swiped = false;
+
+root.addEventListener("pointerdown", (event) => {
+  swiped = false;
+  dragStart = event.pointerType === "mouse" ? event.clientX : null;
+});
+window.addEventListener("pointerup", (event) => {
+  if (dragStart === null) return;
+  const distance = event.clientX - dragStart;
+  dragStart = null;
+  if (Math.abs(distance) < SWIPE_PX) return;
+  swiped = true;
+  root.scrollBy({ left: -Math.sign(distance) * root.clientWidth, behavior: "instant" });
+});
+root.addEventListener("click", (event) => {
+  if (swiped) event.stopPropagation();
+}, true);
+
+if (location.hostname === "127.0.0.1") document.documentElement.classList.add("kiosk");
+
+let shownPairing = null;
+
+async function openPairing() {
+  const response = await fetch("/api/display/pairing", { method: "POST" }).catch(() => null);
+  const body = await response?.json().catch(() => null);
+  const text = element("div", "pairing-text");
+  if (response?.ok) {
+    shownPairing = body.id;
+    const qr = element("img");
+    qr.src = body.qr;
+    qr.alt = "";
+    text.append(
+      element("p", "", "폰 카메라로 찍거나 주소를 여세요"),
+      element("p", "address", body.url.replace("http://", "")),
+      element("p", "code", body.code),
+    );
+    pairingPanel.replaceChildren(qr, text);
+  } else {
+    text.append(element("p", "", body?.detail ?? "서버에 연결할 수 없습니다"));
+    pairingPanel.replaceChildren(text);
+  }
+  const close = element("button", "", "닫기");
+  close.addEventListener("click", () => {
+    if (shownPairing) fetch("/api/display/pairing", { method: "DELETE" }).catch(() => {});
+    hidePairing();
+  });
+  text.append(close);
+  pairingPanel.hidden = false;
+}
+
+function hidePairing() {
+  shownPairing = null;
+  pairingPanel.hidden = true;
+}
+
+let boot = null;
+let revision = null;
+
+async function poll() {
+  const response = await fetch("/api/display/state");
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  const state = await response.json();
+  // A new boot id means a server restart or a reload request, so fetch fresh code too.
+  if (boot && boot !== state.boot) return location.reload();
+  if (revision !== state.revision) {
+    await render(state.pages);
+    revision = state.revision;
+  }
+  if (!boot && !state.paired) await openPairing();
+  else if (shownPairing && shownPairing !== state.pairing) hidePairing();
+  boot = state.boot;
+}
+
+for (;;) {
+  try {
+    await poll();
+    offline.hidden = true;
+  } catch (error) {
+    console.error(error);
+    offline.hidden = false;
+  }
+  await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+}

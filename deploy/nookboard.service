@@ -1,0 +1,11 @@
+[Unit]
+Description=Nookboard server
+
+[Service]
+WorkingDirectory=@CORE@
+ExecStart=@CORE@/.venv/bin/nookboard
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

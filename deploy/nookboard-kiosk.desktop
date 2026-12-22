@@ -1,0 +1,4 @@
+[Desktop Entry]
+Type=Application
+Name=Nookboard
+Exec=systemctl --user start nookboard-kiosk.service

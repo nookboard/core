@@ -5,7 +5,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from jsonschema import Draft202012Validator, SchemaError
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 log = logging.getLogger(__name__)
 
@@ -20,6 +21,15 @@ class Widget(BaseModel):
     name: str
     module: str = Field(pattern=r"^[A-Za-z0-9_-]+\.js$")
     settings: dict[str, Any] = {}
+
+    @field_validator("settings")
+    @classmethod
+    def valid_schema(cls, schema):
+        try:
+            Draft202012Validator.check_schema(schema)
+        except SchemaError as exc:
+            raise ValueError(f"invalid settings schema: {exc.message}") from None
+        return schema
 
     def defaults(self) -> dict[str, Any]:
         props = self.settings.get("properties", {})
@@ -48,14 +58,16 @@ class Plugin:
     manifest: Manifest
     path: Path
 
-    def widget(self, widget_id: str) -> Widget | None:
-        return next((w for w in self.manifest.widgets if w.id == widget_id), None)
-
 
 @dataclass
 class Registry:
     plugins: dict[str, Plugin] = field(default_factory=dict)
     errors: dict[str, str] = field(default_factory=dict)
+
+    def widget(self, plugin_id: str, widget_id: str) -> Widget | None:
+        plugin = self.plugins.get(plugin_id)
+        widgets = plugin.manifest.widgets if plugin else []
+        return next((w for w in widgets if w.id == widget_id), None)
 
 
 def discover(root: Path) -> Registry:

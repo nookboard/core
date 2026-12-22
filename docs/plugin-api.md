@@ -24,7 +24,10 @@ clock/
 |---|---|
 | `id`, `name` | 플러그인 안에서 고유한 ID와 표시 이름 |
 | `module` | `ui/` 바로 아래의 JS 파일 이름 |
-| `settings` | 설정의 JSON Schema. 현재는 각 속성의 `default`만 적용하며 값은 검증하지 않음 |
+| `settings` | 설정의 JSON Schema. 관리 화면의 입력 폼과 저장 시 검증에 사용 |
+
+설정 폼은 `boolean`, `string`, `integer`, `number`와 `enum`을 지원하며 `title`, `description`, `default`,
+`required`, `minimum`, `maximum`, `maxLength`를 반영합니다. 설정값은 브라우저로 전달되므로 비밀값을 넣지 마세요.
 
 ## 위젯
 
