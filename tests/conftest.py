@@ -42,13 +42,15 @@ class Board:
         self.plugins = path / "plugins"
         self.installed = path / "installed"
         self.config = path / "config.json"
+        self.store = path / "store.zip"
         self.screen = FakeScreen()
         self.restarts = 0
         self.start()
 
     def start(self):
         self.app = create_app(
-            self.plugins, self.installed, self.config, restart=self._restart, screen=self.screen
+            self.plugins, self.installed, self.config, restart=self._restart, screen=self.screen,
+            store_url=self.store.as_uri(),
         )
         self.display = TestClient(self.app, base_url="http://127.0.0.1:8080", client=("127.0.0.1", 5000))
 

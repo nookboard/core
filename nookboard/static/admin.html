@@ -9,7 +9,10 @@
   <script type="module" src="/static/admin.js"></script>
 </head>
 <body>
-  <header><h1>Nookboard</h1></header>
+  <header>
+    <button id="menu" type="button" aria-label="메뉴" aria-controls="sidebar" aria-expanded="false" hidden>☰</button>
+    <h1 id="title">Nookboard</h1>
+  </header>
 
   <main id="pair" hidden>
     <h2>이 기기 등록</h2>
@@ -21,50 +24,74 @@
     </form>
   </main>
 
-  <main id="admin" hidden>
-    <p id="config-error" class="warning" hidden></p>
-    <section id="preview">
-      <div class="row">
-        <h2 class="grow">미리보기</h2>
-        <select id="preview-size" aria-label="미리보기 크기"></select>
+  <div id="admin" hidden>
+    <nav id="sidebar" aria-label="설정">
+      <p class="brand">Nookboard</p>
+      <p class="group">화면</p>
+      <a href="#pages">페이지 구성</a>
+      <a href="#screen">기기 화면</a>
+      <p class="group">플러그인</p>
+      <a href="#store">스토어</a>
+      <a href="#plugins">설치됨 <span id="update-count" class="badge" hidden></span></a>
+      <p class="group">시스템</p>
+      <a href="#devices">등록된 기기</a>
+      <a href="#system">관리</a>
+    </nav>
+    <div id="backdrop" hidden></div>
+
+    <main id="content">
+      <p id="config-error" class="warning" hidden></p>
+      <section id="preview">
+        <div class="row">
+          <p id="preview-status" class="hint grow" role="status"></p>
+          <select id="preview-size" aria-label="미리보기 크기"></select>
+        </div>
+        <div id="preview-stage">
+          <iframe id="preview-frame" title="Pi 화면 미리보기" sandbox="allow-scripts"></iframe>
+        </div>
+      </section>
+
+      <div id="views">
+        <section data-view="pages" data-preview hidden>
+          <div id="page-list"></div>
+          <button id="add-page" type="button">페이지 추가</button>
+        </section>
+        <section data-view="screen" data-preview hidden>
+          <div id="screen-fields"></div>
+        </section>
+        <section data-view="store" hidden>
+          <div class="row">
+            <input id="store-search" class="grow" type="search" placeholder="플러그인 검색" aria-label="플러그인 검색">
+            <button id="store-refresh" type="button">새로고침</button>
+          </div>
+          <p id="store-status" class="hint" role="status"></p>
+          <ul id="store-list"></ul>
+          <p class="hint">플러그인은 Pi 화면에서 그대로 실행됩니다. 믿을 수 있는 것만 추가하세요.</p>
+        </section>
+        <section data-view="plugins" data-preview hidden>
+          <ul id="plugin-list"></ul>
+          <div class="actions">
+            <a class="button" href="#store">스토어에서 찾기</a>
+            <button id="install" type="button">ZIP으로 추가</button>
+          </div>
+          <input id="install-file" type="file" accept=".zip,application/zip" hidden>
+        </section>
+        <section data-view="devices" hidden>
+          <ul id="device-list"></ul>
+          <button id="add-device" type="button">다른 기기 등록</button>
+          <div id="new-device" hidden></div>
+        </section>
+        <section data-view="system" hidden>
+          <div class="actions">
+            <button id="undo" type="button">이전 설정으로 되돌리기</button>
+            <button id="reload" type="button">Pi 화면 새로고침</button>
+            <button id="restart" type="button">Nookboard 다시 시작</button>
+          </div>
+          <p class="hint">플러그인 폴더의 파일을 직접 고쳤다면 다시 시작하세요.</p>
+        </section>
       </div>
-      <div id="preview-stage">
-        <iframe id="preview-frame" title="Pi 화면 미리보기" sandbox="allow-scripts"></iframe>
-      </div>
-      <p id="preview-status" class="hint" role="status"></p>
-    </section>
-    <section>
-      <h2>기기 화면</h2>
-      <div id="screen"></div>
-    </section>
-    <section>
-      <h2>페이지</h2>
-      <div id="pages"></div>
-      <button id="add-page" type="button">페이지 추가</button>
-    </section>
-    <section>
-      <h2>플러그인</h2>
-      <ul id="plugins"></ul>
-      <button id="install" type="button">플러그인 추가 (ZIP)</button>
-      <input id="install-file" type="file" accept=".zip,application/zip" hidden>
-      <p class="hint">플러그인은 Pi 화면에서 그대로 실행됩니다. 믿을 수 있는 것만 추가하세요.</p>
-    </section>
-    <section>
-      <h2>등록된 기기</h2>
-      <ul id="devices"></ul>
-      <button id="add-device" type="button">다른 기기 등록</button>
-      <div id="new-device" hidden></div>
-    </section>
-    <section>
-      <h2>관리</h2>
-      <div class="actions">
-        <button id="undo" type="button">이전 설정으로 되돌리기</button>
-        <button id="reload" type="button">Pi 화면 새로고침</button>
-        <button id="restart" type="button">Nookboard 다시 시작</button>
-      </div>
-      <p class="hint">플러그인 폴더의 파일을 직접 고쳤다면 다시 시작하세요.</p>
-    </section>
-  </main>
+    </main>
+  </div>
 
   <footer id="save-bar" hidden>
     <button id="discard" type="button">취소</button>

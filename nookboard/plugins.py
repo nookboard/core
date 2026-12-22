@@ -50,6 +50,7 @@ class Manifest(Configurable):
     id: str = Id
     name: str
     version: str
+    description: str = ""
     widgets: list[Widget] = Field(min_length=1)
 
     @model_validator(mode="after")
