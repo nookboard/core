@@ -14,6 +14,7 @@ from .app import create_app
 from .config import ConfigStore
 from .local import TOKEN, Server
 from .store import STORE_URL
+from .updater import RELEASES, ROOT, Core, Services
 from .vault import Vault
 
 
@@ -25,7 +26,8 @@ def run(args: argparse.Namespace) -> None:
         restarting = True
         server.should_exit = True
 
-    app = create_app(args.plugins, args.installed, args.config, args.port, restart, store_url=args.store)
+    core = Core(ROOT, args.config.parent, Services(args.config.parent), args.releases)
+    app = create_app(args.plugins, args.installed, args.config, core, args.port, restart, store_url=args.store)
     # proxy_headers would let a client on this machine choose its own address.
     server = uvicorn.Server(
         uvicorn.Config(
@@ -66,6 +68,7 @@ def main() -> None:
     parser.add_argument("--plugins", type=Path, help="development folder, loaded in place")
     parser.add_argument("--installed", type=Path, default=Path.home() / ".local/share/nookboard/plugins")
     parser.add_argument("--store", default=STORE_URL, help="ZIP of the plugin repository")
+    parser.add_argument("--releases", default=RELEASES, help="where releases of the core are published")
     parser.add_argument("--config", type=Path, default=Path.home() / ".config/nookboard/config.json")
     parser.add_argument("--host", default="0.0.0.0")
     parser.add_argument("--port", type=int, default=8080)

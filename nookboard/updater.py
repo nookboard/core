@@ -29,6 +29,7 @@ from pathlib import Path
 from . import numbers
 from .local import TOKEN, Server
 
+ROOT = Path.home() / ".local/share/nookboard/core"
 RELEASES = "https://github.com/nookboard/core/releases"
 VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
 PYTHON = "/usr/bin/python3"  # The display needs the system's Python, so the server uses the same one.
@@ -39,17 +40,15 @@ TIMEOUT = 30
 INSTALL_TIMEOUT = 1200
 START_TIMEOUT = 120
 SETTLE = 10
+LAUNCH_TIME = 15  # Until a launched updater must have taken the lock.
 SERVER, KIOSK = "nookboard.service", "nookboard-kiosk.service"
+UPDATER = "nookboard-update"
+STATUS = "status.json"
 BEFORE = "config-before"  # In a version's folder: the settings as they were when it took over.
 
 
 class UpdateError(Exception):
     pass
-
-
-def say(text: str) -> None:
-    with contextlib.suppress(OSError):  # The terminal may be gone.
-        print(text, flush=True)
 
 
 def fetch(url: str, limit: int) -> bytes:
@@ -174,10 +173,10 @@ class Services:
         else:
             return found
         time.sleep(SETTLE)
-        for unit, name in ((SERVER, "서버"), (KIOSK, "Pi 화면"))[: 2 if display else 1]:
+        for unit, name in ((SERVER, "서버가"), (KIOSK, "Pi 화면이"))[: 2 if display else 1]:
             state = self._show(unit)
             if state["ActiveState"] != "active" or state["NRestarts"] != "0":
-                return f"{name}이(가) 계속 실행되지 못했습니다"
+                return f"{name} 계속 실행되지 못했습니다"
         return None
 
 
@@ -206,6 +205,7 @@ def copy_files(source: Path, target: Path) -> None:
 class Core:
     def __init__(self, root: Path, config: Path, services: Services, releases: str = RELEASES):
         self.root, self.config, self.services, self.releases = root, config, services, releases
+        self._said = ""
 
     def _linked(self, name: str) -> Path | None:
         link = self.root / name
@@ -228,15 +228,80 @@ class Core:
         new.symlink_to(target.name)
         new.replace(self.root / name)
 
+    # An update runs apart from the server, which it stops, so it tells how it goes in a file.
+
+    def _tell(self, state: str, message: str) -> None:
+        new = self.root / f".{STATUS}"
+        new.write_text(json.dumps({"state": state, "message": message}, ensure_ascii=False))
+        new.replace(self.root / STATUS)
+
+    def _say(self, text: str) -> None:
+        self._said = text
+        self._tell("running", text)
+        with contextlib.suppress(OSError):  # The terminal may be gone.
+            print(text, flush=True)
+
     @contextlib.contextmanager
     def _alone(self):
         self.root.mkdir(parents=True, exist_ok=True)
         with open(self.root / ".lock", "w") as lock:
+            for attempt in range(10):  # progress() also holds it for an instant.
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if attempt == 9:
+                        raise UpdateError("이미 업데이트하고 있습니다") from None
+                    time.sleep(0.1)
             try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                raise UpdateError("이미 업데이트하고 있습니다") from None
-            yield
+                yield
+            except BaseException as exc:
+                self._tell("failed", str(exc) if isinstance(exc, UpdateError) else "업데이트가 중단되었습니다")
+                raise
+            self._tell("done", self._said)
+
+    def _locked(self) -> bool:
+        try:
+            with open(self.root / ".lock") as lock:
+                fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except FileNotFoundError:
+            return False
+        except BlockingIOError:
+            return True
+        return False
+
+    def progress(self) -> dict[str, str] | None:
+        """How the last update went, or how the one that runs now is going."""
+        locked = self._locked()  # First: the result is written before the lock is released.
+        try:
+            status = json.loads((self.root / STATUS).read_text())
+            age = time.time() - (self.root / STATUS).stat().st_mtime
+        except (OSError, ValueError):
+            return None
+        if status["state"] == "running" and not locked and not 0 <= age < LAUNCH_TIME:
+            return {"state": "failed", "message": "업데이트가 중간에 끊겼습니다"}
+        return status
+
+    @property
+    def runs_here(self) -> bool:
+        """Whether this very program is the installed version, and not a development folder."""
+        return Path(__file__).resolve().parents[1] == self.current
+
+    def launch(self, back: bool = False) -> None:
+        """Start the updater as a service of its own, which outlives the server that asks for it."""
+        progress = self.progress()
+        if progress and progress["state"] == "running":
+            raise UpdateError("이미 업데이트하고 있습니다")
+        self._tell("running", "준비하는 중…")
+        try:
+            run(
+                "systemd-run", "--user", "--quiet", "--collect", f"--unit={UPDATER}",
+                f"--working-directory={self.root / 'current'}",
+                PYTHON, "-m", "nookboard.updater", "--releases", self.releases, *(["--back"] if back else []),
+            )
+        except UpdateError as exc:
+            self._tell("failed", f"업데이트를 시작하지 못했습니다: {exc}")
+            raise
 
     def _check(self, folder: Path) -> str:
         """Load that version without starting it. Raises if it cannot run or cannot read the settings."""
@@ -252,7 +317,7 @@ class Core:
         )
 
     def _prepare(self, release: Release) -> Path:
-        say("내려받는 중…")
+        self._say("내려받는 중…")
         data = fetch(f"{self.releases}/download/v{release.version}/nookboard.tar.gz", MAX_ARCHIVE)
         if hashlib.sha256(data).hexdigest() != release.sha256:
             raise UpdateError("내려받은 파일이 손상되었습니다. 다시 시도하세요")
@@ -261,7 +326,7 @@ class Core:
         try:
             with tarfile.open(fileobj=io.BytesIO(data)) as archive:
                 archive.extractall(folder, filter="data")
-            say("필요한 패키지를 설치하는 중… 몇 분 걸릴 수 있습니다")
+            self._say("필요한 패키지를 설치하는 중… 몇 분 걸릴 수 있습니다")
             self._packages(folder)
             if (version := self._check(folder)) != release.version:
                 raise UpdateError(f"배포 파일의 버전이 다릅니다: {version}")
@@ -278,7 +343,7 @@ class Core:
         old, units, display = self.current, self.services.save(), self.services.display_runs()
         before = new / BEFORE
         saved = False
-        say(f"{new.name} 버전으로 바꾸는 중…")
+        self._say(f"{new.name} 버전으로 바꾸는 중…")
         with undisturbed():
             try:
                 self.services.stop()
@@ -291,11 +356,11 @@ class Core:
                 self._link("current", new)
                 self.services.install(self.root / "current")
                 self.services.start(display)
-                say("잘 실행되는지 확인하는 중…")
+                self._say("잘 실행되는지 확인하는 중…")
                 if problem := self.services.problem(new.name, display):
                     raise UpdateError(problem)
             except Exception as exc:
-                say("문제가 생겨 이전 상태로 되돌리는 중…")
+                self._say("문제가 생겨 이전 상태로 되돌리는 중…")
                 self.services.stop()
                 self._link("current", old)
                 if saved:
@@ -318,9 +383,9 @@ class Core:
         with self._alone():
             release, current = latest(self.releases), self.current
             if current and numbers(release.version) <= numbers(current.name):
-                say(f"이미 최신 버전입니다 ({current.name})")
+                self._say(f"이미 최신 버전입니다 ({current.name})")
                 return
-            say(f"{current.name if current else '새로 설치'} → {release.version}\n{release.notes}".rstrip())
+            self._say(f"{current.name if current else '새로 설치'} → {release.version}\n{release.notes}".rstrip())
             if missing := missing_packages(release.packages):
                 raise UpdateError(f"먼저 필요한 패키지를 설치하세요: sudo apt install {' '.join(missing)}")
             if shutil.disk_usage(self.root).free < FREE_SPACE:
@@ -331,7 +396,7 @@ class Core:
             except UpdateError:
                 shutil.rmtree(folder, ignore_errors=True)
                 raise
-            say(f"{release.version} 버전으로 업데이트했습니다")
+            self._say(f"{release.version} 버전으로 업데이트했습니다")
 
     def back(self) -> None:
         with self._alone():
@@ -343,9 +408,9 @@ class Core:
                 settings = None
             except UpdateError:
                 settings = current / BEFORE
-                say("이전 버전이 지금 설정을 읽지 못해, 업데이트하기 전의 설정으로 되돌립니다")
+                self._say("이전 버전이 지금 설정을 읽지 못해, 업데이트하기 전의 설정으로 되돌립니다")
             self._switch(previous, settings)
-            say(f"{previous.name} 버전으로 되돌렸습니다")
+            self._say(f"{previous.name} 버전으로 되돌렸습니다")
 
 
 def main() -> None:
@@ -354,7 +419,7 @@ def main() -> None:
     parser.add_argument("--releases", default=RELEASES, help="where releases are published")
     args = parser.parse_args()
     config = Path.home() / ".config/nookboard"
-    core = Core(Path.home() / ".local/share/nookboard/core", config, Services(config), args.releases)
+    core = Core(ROOT, config, Services(config), args.releases)
     try:
         core.back() if args.back else core.update()
     except UpdateError as exc:

@@ -64,6 +64,22 @@ class FakeDevice:
         self.calls.append(("poweroff",))
 
 
+class FakeCore:
+    """An installed core, which only notes what it is asked to do."""
+
+    def __init__(self):
+        self.runs_here, self.previous, self.releases = True, None, ""
+        self.launched = []
+        self.status = None
+
+    def progress(self):
+        return self.status
+
+    def launch(self, back):
+        self.launched.append("back" if back else "update")
+        self.status = {"state": "running", "message": "started"}
+
+
 class Board:
     """One running dashboard, seen from its own screen and from other machines."""
 
@@ -75,12 +91,14 @@ class Board:
         self.store = path / "store.zip"
         self.screen = FakeScreen()
         self.device = FakeDevice()
+        self.core = FakeCore()
+        self.core.releases = (path / "releases").as_uri()
         self.restarts = 0
         self.start()
 
     def start(self):
         self.app = create_app(
-            self.plugins, self.installed, self.config, restart=self._restart, screen=self.screen,
+            self.plugins, self.installed, self.config, self.core, restart=self._restart, screen=self.screen,
             device=self.device, store_url=self.store.as_uri(),
         )
         self.display = self.local(self.config.with_name(TOKEN).read_text())

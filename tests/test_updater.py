@@ -10,6 +10,7 @@ import tarfile
 import pytest
 
 from nookboard import __version__
+from nookboard import updater
 from nookboard.updater import Core, UpdateError
 
 # Stands in for the core of a release. 0.2 cannot read settings that mention the future.
@@ -201,6 +202,48 @@ def test_only_one_update_at_a_time(pi):
     pi.publish("0.2.0")
     with pi.core._alone(), pytest.raises(UpdateError, match="이미"):
         pi.core.update()
+
+
+def test_progress_tells_how_an_update_goes(pi, monkeypatch):
+    assert pi.core.progress() is None
+    seen = []
+    monkeypatch.setattr(pi.services, "stop", lambda: seen.append(pi.core.progress()["state"]))
+    pi.update("0.2.0")
+    assert seen == ["running"]
+    assert pi.core.progress() == {"state": "done", "message": "0.2.0 버전으로 업데이트했습니다"}
+    pi.services.broken = {"0.3.0"}
+    with pytest.raises(UpdateError):
+        pi.update("0.3.0")
+    assert pi.core.progress()["state"] == "failed" and "broken" in pi.core.progress()["message"]
+
+
+def test_launched_updater_is_separate_and_only_one(pi, monkeypatch):
+    pi.update("0.2.0")
+    calls = []
+    monkeypatch.setattr(updater, "run", lambda *command, **_: calls.append(command))
+    pi.core.launch(back=True)
+    assert calls[0][:2] == ("systemd-run", "--user") and calls[0][-1] == "--back"
+    with pytest.raises(UpdateError, match="이미"):
+        pi.core.launch()
+    assert len(calls) == 1
+
+    # It never took the lock, or lost it to a power cut.
+    os.utime(pi.root / "status.json", (0, 0))
+    assert "끊겼" in pi.core.progress()["message"]
+    pi.core.launch()
+    assert len(calls) == 2
+
+
+def test_updater_that_cannot_start_is_reported(pi, monkeypatch):
+    pi.update("0.2.0")
+
+    def run(*_, **__):
+        raise UpdateError("no systemd")
+
+    monkeypatch.setattr(updater, "run", run)
+    with pytest.raises(UpdateError):
+        pi.core.launch()
+    assert "no systemd" in pi.core.progress()["message"]
 
 
 def test_copied_settings_are_private(pi):

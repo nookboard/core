@@ -32,8 +32,9 @@
       <a href="#screen">기기 화면</a>
       <p class="group">플러그인</p>
       <a href="#store">스토어</a>
-      <a href="#plugins">설치됨 <span id="update-count" class="badge" hidden></span></a>
+      <a href="#plugins">설치됨</a>
       <p class="group">시스템</p>
+      <a href="#updates">업데이트 <span id="update-count" class="badge" hidden></span></a>
       <a href="#system">기기와 관리</a>
     </nav>
     <div id="backdrop" hidden></div>
@@ -79,6 +80,14 @@
           <p class="hint">ZIP의 플러그인은 Pi에서 프로그램을 실행하고 네트워크에 연결할 수 있습니다. 믿을 수 있는 것만 추가하세요.</p>
           <input id="install-file" type="file" accept=".zip,application/zip" hidden>
         </section>
+        <section data-view="updates" hidden>
+          <div class="row">
+            <p id="update-status" class="hint grow" role="status"></p>
+            <button id="update-check" type="button">지금 확인</button>
+          </div>
+          <ul id="update-list" class="cards"></ul>
+          <p class="hint">하루에 한 번 GitHub에서 새 버전을 확인합니다. 설치는 직접 누를 때만 합니다.</p>
+        </section>
         <section data-view="system" hidden>
           <h2>등록된 기기</h2>
           <ul id="device-list"></ul>
@@ -93,7 +102,6 @@
             <p class="grow">Nookboard 다시 시작<span class="hint">플러그인 파일을 직접 고쳤을 때도 필요합니다</span></p>
             <button id="restart" type="button">다시 시작</button>
           </div>
-          <p id="version" class="hint"></p>
         </section>
       </div>
     </main>

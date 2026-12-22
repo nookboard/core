@@ -18,9 +18,11 @@ from .painter import keep_words
 IDLE = 120
 RESTART = 60
 TIMEOUT = 30
+UPDATE_TIMEOUT = 120  # For checking or installing plugins; the core reports how it goes.
 CONNECT_TIMEOUT = 150  # Joining a network can fail and then go back to the previous one.
 MIN_PASSWORD, MAX_PASSWORD = 8, 64
 HEADER_PX, ROW_PX = 56, 52  # Four rows fit on a 480x320 screen.
+LINE_PX, ACTIONS_PX = 26, 80
 QUIET = 3  # Empty modules around a QR code.
 
 CSS = """
@@ -128,6 +130,28 @@ def qr_code(modules: list[str], size: int) -> Gtk.DrawingArea:
     )
     area.set_draw_func(draw)
     return area
+
+
+def updatable(found: dict[str, Any]) -> list[str]:
+    """The names of what can be updated here, without a decision that needs the admin page."""
+    core = ["Nookboard"] if found["core"]["version"] else []
+    return core + [p["name"] for p in found["plugins"] if not p["blocked"] and not p["new_permissions"]]
+
+
+def update_lines(found: dict[str, Any]) -> list[str]:
+    core = found["core"]
+    lines = [f"Nookboard {core['current']}" + (f" → {core['version']}" if core["version"] else "")]
+    for plugin in found["plugins"]:
+        why = " (새 코어 필요)" if plugin["blocked"] else " (웹에서 권한 확인)" if plugin["new_permissions"] else ""
+        lines.append(f"{plugin['name']} {plugin['current']} → {plugin['version']}{why}")
+    lines += found.get("problems", [])
+    if core["progress"] and core["progress"]["state"] == "failed":
+        lines.append(core["progress"]["message"])
+    if found["error"]:
+        lines += found["error"].splitlines()
+    elif not core["version"] and not found["plugins"]:
+        lines.append("모두 최신 버전입니다" if found["checked"] else "아직 확인하지 않았습니다")
+    return lines
 
 
 class Panels(Gtk.Box):
@@ -306,6 +330,11 @@ class Panels(Gtk.Box):
 
             self.ask("device/networks", show_all)
 
+        def count_updates(found: Any, _) -> None:
+            if count := len(updatable(found)) if found else 0:
+                updates.set_label(f"업데이트 {count}")
+
+        updates = button("업데이트", self.show_updates)
         fill([("상태", "확인 중…")])
         self.show_screen("기기 설정", self.close, status, self.actions(
             button("와이파이", self.show_networks),
@@ -315,8 +344,9 @@ class Panels(Gtk.Box):
             button("전원 끄기", lambda: self.confirm(
                 "전원 끄기", "기기의 전원을 끌까요? 다시 켜려면 전원 케이블을 뽑았다가 꽂으세요.", "poweroff",
                 "전원을 끄는 중… 초록색 불이 더 깜빡이지 않으면 케이블을 뽑아도 됩니다.")),
-        ))
+        ), tools=(updates,))
         self.ask("device/status", show_device)
+        self.ask("device/updates", count_updates)
 
     def confirm(self, title: str, question: str, path: str, progress: str = "다시 시작하는 중…") -> None:
         boot = None
@@ -337,6 +367,60 @@ class Panels(Gtk.Box):
 
         self.show_screen(title, self.open_settings, note(question), self.actions(
             button("취소", self.open_settings), button(title, go)))
+
+    # Updates
+
+    def show_updates(self) -> None:
+        self.show_screen("업데이트", self.open_settings, note("불러오는 중…"))
+        self.ask("device/updates", self.list_updates)
+
+    def check_updates(self) -> None:
+        self.show_screen("업데이트", self.open_settings, note("새 버전을 확인하는 중…"))
+        self.ask("device/updates?refresh=true", self.list_updates, timeout=UPDATE_TIMEOUT)
+
+    def list_updates(self, found: Any, problem: str | None) -> None:
+        refresh = button("↻", self.check_updates)
+        if problem:
+            self.show_screen("업데이트", self.open_settings, note(problem), tools=(refresh,))
+            return
+        progress = found["core"]["progress"] or {}
+        if progress.get("state") == "running":
+            self.watch_update(progress["message"])
+            return
+        lines = update_lines(found)
+        room = max(1, (self.room()[1] - HEADER_PX - ACTIONS_PX) // LINE_PX)
+        if len(lines) > room:
+            lines = [*lines[:room - 1], f"외 {len(lines) - room + 1}개"]
+        content = [label(line, wrap=len(lines) < room, margin_start=16, margin_end=16, margin_top=4) for line in lines]
+        if updatable(found):
+            content.append(self.actions(button("모두 업데이트", self.update_everything)))
+        self.show_screen("업데이트", self.open_settings, *content, tools=(refresh,))
+
+    def update_everything(self) -> None:
+        self.show_screen("업데이트", None, note("업데이트하는 중…"))
+        self.busy = True
+        self.ask("device/update", self.list_updates, {}, timeout=UPDATE_TIMEOUT)
+
+    def watch_update(self, message: str) -> None:
+        """Until the update of the core restarts this display, or fails before that."""
+        text = note(message)
+
+        def ask() -> bool:
+            self.ask("device/updates", show)
+            return GLib.SOURCE_REMOVE
+
+        def show(found: Any, _) -> None:
+            progress = found["core"]["progress"] if found else None  # The server may be stopped already.
+            if progress and progress["state"] != "running":
+                self.show_screen("업데이트", self.open_settings, note(progress["message"]))
+                return
+            if progress:
+                text.set_label(progress["message"])
+            GLib.timeout_add_seconds(2, ask)
+
+        self.show_screen("업데이트", None, text, note("전원을 끄지 마세요. 끝나면 화면이 다시 시작됩니다."))
+        self.busy = True
+        ask()
 
     def show_networks(self) -> None:
         # The touchscreen may act as a mouse, which cannot drag a list, so the list has pages.

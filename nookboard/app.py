@@ -30,6 +30,8 @@ from .plugins import Registry, discover
 from .preview import PictureError, Preview
 from .screen import Screen, ScreenControl, ScreenError
 from .store import STORE_URL, Store, StoreError
+from .updater import Core, UpdateError
+from .updates import Updates
 from .vault import Vault
 
 STATIC = Path(__file__).parent / "static"
@@ -186,6 +188,7 @@ def create_app(
     plugins_dir: Path | None,
     installed_dir: Path,
     config_path: Path,
+    core: Core,
     port: int = 8080,
     restart: Callable[[], None] = lambda: None,
     screen: ScreenControl | None = None,
@@ -196,6 +199,7 @@ def create_app(
     screen = screen or ScreenControl()
     device = device or DeviceControl()
     plugin_store = Store(store_url)
+    updates = Updates(plugin_store, core)
     roots = [root for root in (plugins_dir, installed_dir) if root]
     registry = discover(*roots)
     store = ConfigStore(config_path)
@@ -216,7 +220,9 @@ def create_app(
         backends.open()
         pictures.open()
         run_backends()
+        checking = asyncio.create_task(updates.keep_checking())
         yield
+        checking.cancel()
         if task:
             task.cancel()
         await pictures.close()
@@ -289,6 +295,36 @@ def create_app(
         """For the updater, also that of an older version."""
         return {"version": __version__, "display": displayed}
 
+    @app.get("/api/device/updates")
+    @app.get("/api/admin/updates")
+    async def get_updates(refresh: bool = False):
+        if refresh:
+            await updates.check()
+        return updates_view()
+
+    @app.post("/api/device/update")
+    async def update_everything():
+        """All that needs no decision. New permissions are for the admin page, which explains them."""
+        problems = []
+        for plugin in updates_view()["plugins"]:
+            if not plugin["blocked"] and not plugin["new_permissions"]:
+                try:
+                    await plugin_store.install(plugin["id"], installed_dir, reserved())
+                except (StoreError, InstallError) as exc:
+                    problems.append(f"{plugin['name']}: {exc}")
+        rescan()
+        if updates_view()["core"]["version"]:
+            await launch()
+        return updates_view() | {"problems": problems}
+
+    @app.post("/api/admin/core/update", status_code=204)
+    async def update_core():
+        await launch()
+
+    @app.post("/api/admin/core/back", status_code=204)
+    async def return_to_previous_core():
+        await launch(back=True)
+
     @app.get("/api/device/status")
     async def device_status():
         host = urlsplit(store_url).hostname
@@ -354,7 +390,7 @@ def create_app(
             display, display_error = None, str(exc)
         return {
             "boot": boot,
-            "version": __version__,
+            "updates": updates_view(),
             "revision": store.config.revision,
             "pages": effective_pages(store.config, registry),
             "loop": store.config.loop,
@@ -375,6 +411,17 @@ def create_app(
                 for d in devices.items
             ],
         }
+
+    def updates_view() -> dict[str, Any]:
+        return updates.view(registry, installed(installed_dir))
+
+    async def launch(back: bool = False) -> None:
+        if not core.runs_here:
+            raise HTTPException(409, "개발 폴더에서 실행 중이라 업데이트할 수 없습니다")
+        try:
+            await asyncio.to_thread(core.launch, back)
+        except UpdateError as exc:
+            raise HTTPException(409, str(exc)) from None
 
     def run_backends() -> None:
         backends.reconcile(wanted_backends(store.config, registry, vault))

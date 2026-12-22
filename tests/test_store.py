@@ -95,7 +95,7 @@ def test_installed_plugin_says_when_the_core_became_too_old(board):
     board.start()
     state = board.phone().get("/api/admin/state").json()
     assert "99.0.0" in state["plugin_errors"]["clock"]
-    assert state["version"] == __version__
+    assert state["updates"]["core"]["current"] == __version__
 
 
 def test_unreachable_or_unreadable_store_is_reported(board):

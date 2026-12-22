@@ -642,21 +642,8 @@ function requireSaved() {
   if (isDirty()) throw new Error("바꾼 설정을 먼저 저장하거나 취소하세요");
 }
 
-function newer(version, than) {
-  const [a, b] = [version, than].map((text) => text.split(".").map(Number));
-  if ([...a, ...b].some(Number.isNaN)) return version !== than;
-  for (let i = 0; i < Math.max(a.length, b.length); i++) {
-    if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) > (b[i] ?? 0);
-  }
-  return false;
-}
-
-// The store's newer version of an installed plugin, if there is one. It may need a newer core.
-function newerInStore(id) {
-  const current = pluginById(id);
-  const offered = store?.find((plugin) => plugin.id === id);
-  return current && offered && state.installed.includes(id) && newer(offered.version, current.version) ? offered : null;
-}
+// The newer version of an installed plugin, if there is one. It may need a newer core.
+const newerInStore = (id) => state.updates.plugins.find((plugin) => plugin.id === id);
 
 function updateFor(id) {
   const offered = newerInStore(id);
@@ -688,6 +675,7 @@ async function loadStore(refresh = false) {
   try {
     store = await api("GET", `/api/admin/store${refresh ? "?refresh=true" : ""}`);
     storeStatus = "";
+    state.updates = await api("GET", "/api/admin/updates");
   } catch (error) {
     if (error.status === 401) return showPairing();
     storeStatus = error.message;
@@ -729,11 +717,87 @@ function renderStore() {
   $("store-list").replaceChildren(...found.sort((a, b) => rank(a) - rank(b)).map(storeCard));
   const empty = store && !found.length ? (query ? "검색 결과가 없습니다" : "아직 올라온 플러그인이 없습니다") : "";
   $("store-status").textContent = storeStatus || empty;
-  const updates = state.installed.filter(updateFor).length;
-  $("update-count").textContent = updates;
-  $("update-count").ariaLabel = `업데이트 ${updates}개`;
-  $("update-count").hidden = !updates;
 }
+
+// --- Updates -------------------------------------------------------------
+
+const PERMISSIONS = { network: "인터넷과 내부망에 연결", system: "Pi의 상태 정보(/sys) 읽기" };
+const UPDATE_INTERVAL = 2000;
+let watching = false;
+
+const updating = () => state.updates.core.progress?.state === "running";
+
+function coreCard({ current, managed, version, notes, previous, progress }) {
+  const start = (path, text, question) => button(text, guarded(async () => {
+    requireSaved();
+    if (!confirm(question)) return;
+    await api("POST", `/api/admin/core/${path}`);
+    state.updates = await api("GET", "/api/admin/updates");
+    render();
+  }), { className: path === "update" ? "primary" : "", disabled: updating() });
+  const lines = [
+    h("h3", { textContent: "Nookboard" }),
+    h("p", { className: "hint", textContent: version ? `${current} → ${version}` : current }),
+  ];
+  if (!managed) lines.push(h("p", { className: "hint", textContent: "개발 폴더에서 실행 중이라 여기서 업데이트할 수 없습니다" }));
+  if (notes) lines.push(h("p", { className: "notes", textContent: notes }));
+  if (progress && progress.state !== "done") {
+    lines.push(h("p", { className: progress.state === "failed" ? "hint warning" : "hint", textContent: progress.message }));
+  }
+  const actions = [];
+  if (managed && version) actions.push(start("update", "업데이트", `Nookboard를 ${version} 버전으로 업데이트할까요? 몇 분 걸리고, 그동안 Pi 화면이 잠시 꺼집니다.`));
+  if (managed && previous && previous !== version) actions.push(start("back", `${previous} 버전으로 바꾸기`, `Nookboard를 바로 전에 쓰던 ${previous} 버전으로 바꿀까요? 그 버전이 지금 설정을 읽지 못하면 업데이트하기 전의 설정을 씁니다.`));
+  if (actions.length) lines.push(h("div", { className: "actions" }, ...actions));
+  return h("li", { className: "app" }, ...lines);
+}
+
+function permissionNotice({ new_permissions: added }) {
+  return added.length ? [h("p", { className: "hint warning", textContent: `새 권한: ${added.map((name) => PERMISSIONS[name] ?? name).join(", ")}` })] : [];
+}
+
+function pluginUpdateCard(plugin) {
+  return h("li", { className: "app" },
+    h("h3", { textContent: plugin.name }),
+    h("p", { className: "hint", textContent: `${plugin.current} → ${plugin.version}` }),
+    ...(plugin.blocked ? [blockedNotice(plugin)]
+      : [...permissionNotice(plugin), h("div", { className: "actions" }, installButton(plugin, "업데이트"))]));
+}
+
+function renderUpdates() {
+  const { core, plugins, checked, error } = state.updates;
+  const count = plugins.filter((plugin) => !plugin.blocked).length + (core.version ? 1 : 0);
+  $("update-count").textContent = count;
+  $("update-count").ariaLabel = `${count}개`;
+  $("update-count").hidden = !count;
+  $("update-list").replaceChildren(coreCard(core), ...plugins.map(pluginUpdateCard));
+  const when = checked ? `${new Date(checked * 1000).toLocaleString("ko-KR", { dateStyle: "medium", timeStyle: "short" })}에 확인` : "아직 확인하지 않았습니다";
+  $("update-status").textContent = error ?? (checked && !count && !plugins.length ? `모두 최신 버전입니다 · ${when}` : when);
+  if (updating()) watchUpdate();
+}
+
+// The server stops for a moment in the middle of an update, so failed requests mean nothing.
+async function watchUpdate() {
+  if (watching) return;
+  watching = true;
+  const before = state.updates.core.current;
+  while (updating()) {
+    await new Promise((resolve) => setTimeout(resolve, UPDATE_INTERVAL));
+    const next = await api("GET", "/api/admin/updates").catch(() => null);
+    if (!next) continue;
+    state.updates = next;
+    if (!updating() && next.core.current !== before) return location.reload();
+    renderUpdates();
+  }
+  watching = false;
+  toast(state.updates.core.progress?.message ?? "업데이트가 끝났습니다");
+}
+
+$("update-check").onclick = guarded(async () => {
+  $("update-status").textContent = "확인하는 중…";
+  state.updates = await api("GET", "/api/admin/updates?refresh=true");
+  store = null; // Older than what was just found.
+  render();
+});
 
 const BACKEND_STATUS = {
   stopped: "화면에 없음", setup: "설정이 필요합니다", starting: "시작하는 중", running: "실행 중", error: "오류",
@@ -843,7 +907,7 @@ function pluginRow(plugin) {
   return h("li", { className: "app" },
     h("label", { className: "row" }, h("div", { className: "grow" }, h("h3", { textContent: plugin.name }), status), toggle),
     ...(update?.blocked ? [h("p", { className: "hint", textContent: `새 버전 ${update.version}` }), blockedNotice(update)] : []),
-    ...(update && !update.blocked ? [installButton(update, "업데이트")] : []),
+    ...(update && !update.blocked ? [...permissionNotice(update), installButton(update, "업데이트")] : []),
     fold(`plugin ${plugin.id}`, "설정", more, state.backends[plugin.id]?.status === "setup"));
 }
 
@@ -881,7 +945,7 @@ function render() {
   $("device-list").replaceChildren(...state.devices.map(deviceRow));
   renderStore();
   $("undo").disabled = !state.can_undo;
-  $("version").textContent = `Nookboard ${state.version}`;
+  renderUpdates();
   changed();
   // The focused button was replaced, which would send keyboard users back to the top.
   if (focused && document.activeElement === document.body) {

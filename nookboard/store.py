@@ -84,6 +84,11 @@ class Store:
         self._fetched = 0.0
         self._lock = asyncio.Lock()
 
+    @property
+    def listed(self) -> list[Manifest | Unsupported]:
+        """What the last download had, without asking again."""
+        return [manifest for manifest, _ in (self._catalog or {}).values()]
+
     async def plugins(self, refresh: bool = False) -> list[Manifest | Unsupported]:
         async with self._lock:
             if refresh or self._catalog is None or time.monotonic() - self._fetched > MAX_AGE:
@@ -91,7 +96,7 @@ class Store:
                 self._catalog = read_catalog(data)
                 self._data = data
                 self._fetched = time.monotonic()
-            return [manifest for manifest, _ in self._catalog.values()]
+            return self.listed
 
     async def install(self, plugin_id: str, target: Path, reserved: set[str]) -> Manifest:
         """Install from the same download the catalog came from, so it matches what was listed."""
