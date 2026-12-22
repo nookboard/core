@@ -162,8 +162,10 @@ cd ~/.local/share/nookboard/core/current
 ## 배포
 
 1. `nookboard/__init__.py`의 버전을 올립니다. 의존성이 바뀌었으면 `requirements.txt`를, 필요한 apt 패키지가 바뀌었으면 `deploy/packages.txt`를 고칩니다.
-2. 테스트를 통과한 커밋을 `main`에 올립니다.
-3. `./deploy/release.py "바뀐 내용"`을 실행하면 `dist/`에 파일을 만들고, GitHub에 올리는 명령을 보여 줍니다.
+2. `CHANGELOG.md`에 새 버전의 내용을 적습니다. 업데이트 화면에 그대로 나옵니다.
+3. `main`에 올리면 GitHub Actions가 테스트를 실행하고, 통과하면 릴리스를 올립니다. 버전이 그대로면 아무것도 하지 않습니다.
+
+Actions 없이 배포하려면 `./deploy/release.py`를 실행합니다. `dist/`에 파일을 만들고, GitHub에 올리는 명령을 보여 줍니다.
 
 `python -m nookboard check`와 `/api/device/health`는 다른 버전의 업데이터도 쓰므로 동작을 바꾸지 마세요.
 

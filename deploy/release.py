@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""Pack the last commit as a release. Usage: deploy/release.py "What is new"
+"""Pack the last commit as a release, with what CHANGELOG.md says about its version.
 
 Writes dist/ and prints the command that publishes it; nothing leaves this machine before that.
+GitHub runs both when the version was raised: see .github/workflows/release.yml.
 """
 
 import hashlib
 import json
+import re
 import shlex
 import subprocess
 import sys
@@ -21,10 +23,17 @@ def git(*args: str) -> str:
     return subprocess.run(["git", "-C", CORE, *args], check=True, capture_output=True, text=True).stdout.strip()
 
 
+def notes_of(version: str) -> str:
+    changes = (CORE / "CHANGELOG.md").read_text()
+    found = re.search(rf"^## {re.escape(version)}\n(.*?)(?=^## |\Z)", changes, re.MULTILINE | re.DOTALL)
+    notes = found and found[1].strip()
+    if not notes:
+        sys.exit(f"CHANGELOG.md에 {version}의 내용을 적으세요")
+    return notes
+
+
 def main() -> None:
-    if len(sys.argv) != 2:
-        sys.exit(__doc__)
-    notes, tag = sys.argv[1], f"v{__version__}"
+    notes, tag = notes_of(__version__), f"v{__version__}"
     if git("status", "--porcelain"):
         sys.exit("커밋하지 않은 변경이 있습니다")
     if git("tag", "--list", tag):

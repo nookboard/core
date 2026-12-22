@@ -1,0 +1,59 @@
+# Publishes a release when a push to main raises the version in nookboard/__init__.py.
+name: Release
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency: release
+
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+    outputs:
+      new: ${{ steps.compare.outputs.new }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # With the tags.
+      - id: compare
+        run: |
+          tag="v$(python3 -c 'from nookboard import __version__; print(__version__)')"
+          if [ -n "$(git tag --list "$tag")" ]; then new=false; else new=true; fi
+          echo "$tag: new=$new"
+          echo "new=$new" >> "$GITHUB_OUTPUT"
+
+  test:
+    needs: version
+    if: needs.version.outputs.new == 'true'
+    # The same system and processor as on a Pi. The plugins' sandbox needs a privileged container.
+    runs-on: ubuntu-24.04-arm
+    container:
+      image: debian:trixie
+      options: --privileged
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: apt-get update && apt-get install -y --no-install-recommends $(cat deploy/packages.txt) ca-certificates iproute2
+      - run: |
+          /usr/bin/python3 -m venv .venv
+          .venv/bin/pip install -r requirements.txt pytest httpx
+          .venv/bin/python -m pytest -rs
+
+  publish:
+    needs: test
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          command=$(python3 -B deploy/release.py)
+          eval "$command"
