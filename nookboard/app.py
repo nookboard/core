@@ -3,6 +3,7 @@
 import asyncio
 import hashlib
 import secrets
+import socket
 from collections.abc import Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -17,6 +18,7 @@ from pydantic import BaseModel, Field
 
 from .access import CODE_LIFETIME, Devices, Pairing, is_lan, is_local_name, is_loopback, lan_address
 from .config import Config, ConfigStore, Placement
+from .device import DeviceControl, DeviceError, reachable
 from .install import MAX_UPLOAD, InstallError, install, installed, remove
 from .plugins import Registry, discover
 from .screen import Screen, ScreenControl, ScreenError
@@ -29,6 +31,14 @@ COOKIE = "nookboard_device"
 class PairRequest(BaseModel):
     code: str = Field(max_length=16)
     name: str = Field(min_length=1, max_length=60)
+
+
+class NetworkName(BaseModel):
+    ssid: str = Field(min_length=1, max_length=32)
+
+
+class NetworkLogin(NetworkName):
+    password: str | None = Field(default=None, max_length=64)
 
 
 class Draft(BaseModel):
@@ -98,6 +108,8 @@ def denied(request: Request, devices: Devices, preview: str) -> str | None:
         return "cross-origin request"
 
     path = request.scope["path"]
+    if path.startswith("/api/device/"):  # Not even for paired devices: only the screen itself.
+        return None if is_loopback(client) else "only on the device itself"
     if path in ("/", "/admin", "/api/pair") or path.startswith("/static/"):
         return None
     if request.method == "GET" and path.startswith(f"{preview}/"):
@@ -115,10 +127,12 @@ def create_app(
     port: int = 8080,
     restart: Callable[[], None] = lambda: None,
     screen: ScreenControl | None = None,
+    device: DeviceControl | None = None,
     store_url: str = STORE_URL,
 ) -> FastAPI:
     """plugins_dir is a development folder: its plugins are loaded in place and never changed."""
     screen = screen or ScreenControl()
+    device = device or DeviceControl()
     plugin_store = Store(store_url)
     roots = [root for root in (plugins_dir, installed_dir) if root]
     registry = discover(*roots)
@@ -206,6 +220,49 @@ def create_app(
     @app.delete("/api/display/pairing", status_code=204)
     async def close_pairing():
         pairing.close()
+
+    @app.get("/api/device/status")
+    async def device_status():
+        host = urlsplit(store_url).hostname
+        address = lan_address()
+        return {
+            "name": socket.gethostname(),
+            "address": address and f"{address}:{port}",
+            "internet": bool(address and host and await reachable(host)),
+        }
+
+    @app.get("/api/device/networks")
+    async def networks(rescan: bool = False):
+        try:
+            return await device.networks(rescan)
+        except DeviceError as exc:
+            raise HTTPException(503, str(exc)) from None
+
+    @app.post("/api/device/connect", status_code=204)
+    async def connect(body: NetworkLogin):
+        try:
+            # Finish even if the page goes away, or the device could be left without a network.
+            await asyncio.shield(device.connect(body.ssid, body.password))
+        except DeviceError as exc:
+            raise HTTPException(503, str(exc)) from None
+
+    @app.post("/api/device/forget", status_code=204)
+    async def forget(body: NetworkName):
+        try:
+            await device.forget(body.ssid)
+        except DeviceError as exc:
+            raise HTTPException(503, str(exc)) from None
+
+    @app.post("/api/device/restart", status_code=204)
+    async def restart_from_screen():
+        restart()
+
+    @app.post("/api/device/reboot", status_code=204)
+    async def reboot():
+        try:
+            await device.reboot()
+        except DeviceError as exc:
+            raise HTTPException(503, str(exc)) from None
 
     @app.post("/api/pair", status_code=204)
     async def pair(body: PairRequest, response: Response):

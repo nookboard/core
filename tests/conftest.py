@@ -4,6 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from nookboard.app import create_app
+from nookboard.device import DeviceError
 from nookboard.screen import Screen, ScreenError, ScreenInfo
 
 LAN_URL = "http://192.168.0.2:8080"
@@ -40,6 +41,20 @@ class FakeScreen:
         return self.picture
 
 
+class FakeDevice:
+    def __init__(self):
+        self.calls = []
+
+    async def networks(self, rescan):
+        raise DeviceError("no wifi")
+
+    async def connect(self, ssid, password):
+        self.calls.append(("connect", ssid, password))
+
+    async def reboot(self):
+        self.calls.append(("reboot",))
+
+
 class Board:
     """One running dashboard, seen from its own screen and from other machines."""
 
@@ -50,13 +65,14 @@ class Board:
         self.config = path / "config.json"
         self.store = path / "store.zip"
         self.screen = FakeScreen()
+        self.device = FakeDevice()
         self.restarts = 0
         self.start()
 
     def start(self):
         self.app = create_app(
             self.plugins, self.installed, self.config, restart=self._restart, screen=self.screen,
-            store_url=self.store.as_uri(),
+            device=self.device, store_url=self.store.as_uri(),
         )
         self.display = TestClient(self.app, base_url="http://127.0.0.1:8080", client=("127.0.0.1", 5000))
 

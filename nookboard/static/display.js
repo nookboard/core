@@ -1,3 +1,6 @@
+import { button, element } from "./dom.js";
+import { openSettings, settingsOpen } from "./settings.js";
+
 const POLL_MS = 2000;
 // The admin page shows this same page in a sandboxed frame and sends it the unsaved layout.
 const preview = location.pathname.startsWith("/preview/");
@@ -5,13 +8,6 @@ const base = preview ? location.pathname.replace(/\/display$/, "") : "";
 const root = document.getElementById("pages");
 const offline = document.getElementById("offline");
 const pairingPanel = document.getElementById("pairing");
-
-function element(tag, className, text) {
-  const el = document.createElement(tag);
-  if (className) el.className = className;
-  if (text) el.textContent = text;
-  return el;
-}
 
 async function createWidget(item) {
   const label = `${item.plugin}/${item.widget}`;
@@ -130,13 +126,16 @@ async function openPairing() {
   } else {
     text.append(element("p", "", body?.detail ?? "서버에 연결할 수 없습니다"));
     pairingPanel.replaceChildren(text);
+    // Without a network there is nothing to pair with, so offer the way to get one.
+    text.append(button("기기 설정", () => {
+      hidePairing();
+      openSettings();
+    }), " ");
   }
-  const close = element("button", "", "닫기");
-  close.addEventListener("click", () => {
+  text.append(button("닫기", () => {
     if (shownPairing) fetch("/api/display/pairing", { method: "DELETE" }).catch(() => {});
     hidePairing();
-  });
-  text.append(close);
+  }));
   pairingPanel.hidden = false;
 }
 
@@ -145,17 +144,26 @@ function hidePairing() {
   pairingPanel.hidden = true;
 }
 
-// Two taps in the top right corner open the panel from anywhere, whatever a widget does with them.
+// Two taps in a top corner open a panel from anywhere, whatever a widget does with them:
+// the device settings on the left, pairing on the right.
 const CORNER_PX = 72;
 const DOUBLE_TAP_MS = 600;
 const TAP_MOVE_PX = 20; // Moving further than this is a swipe, not a tap.
 let cornerPress = null;
 let lastTap = -Infinity;
+let lastCorner = null;
+
+function cornerAt(event) {
+  if (preview || event.clientY > CORNER_PX || !pairingPanel.hidden || settingsOpen()) return null;
+  if (event.clientX <= CORNER_PX) return "left";
+  return event.clientX >= innerWidth - CORNER_PX ? "right" : null;
+}
 
 window.addEventListener("pointerdown", (event) => {
-  const inCorner = event.clientX >= innerWidth - CORNER_PX && event.clientY <= CORNER_PX;
-  cornerPress = inCorner ? event : null;
-  if (!inCorner) lastTap = -Infinity;
+  const corner = cornerAt(event);
+  cornerPress = corner && event;
+  if (!corner || corner !== lastCorner) lastTap = -Infinity;
+  lastCorner = corner;
 }, true);
 window.addEventListener("pointerup", (event) => {
   const press = cornerPress;
@@ -167,7 +175,8 @@ window.addEventListener("pointerup", (event) => {
     lastTap = press.timeStamp;
   } else {
     lastTap = -Infinity;
-    if (pairingPanel.hidden) openPairing();
+    if (lastCorner === "left") openSettings();
+    else openPairing();
   }
 }, true);
 window.addEventListener("pointercancel", () => {
