@@ -32,13 +32,10 @@ async function createWidget(item) {
   }
 }
 
-function connectPage() {
+// Without this, a board with nothing on it would look broken.
+function emptyPage() {
   const page = element("section", "page");
-  const box = element("div");
-  const button = element("button", "", "폰으로 설정하기");
-  button.addEventListener("click", openPairing);
-  box.append(button);
-  page.append(box);
+  page.append(element("p", "message", "표시할 위젯이 없습니다. 오른쪽 위 모서리를 두 번 터치해 설정하세요"));
   return page;
 }
 
@@ -50,7 +47,8 @@ async function render(pages) {
     sections.push(section);
   }
   const position = root.scrollLeft;
-  root.replaceChildren(...sections, connectPage());
+  if (!sections.length) sections.push(emptyPage());
+  root.replaceChildren(...sections);
   root.scrollTo({ left: position, behavior: "instant" });
 }
 
