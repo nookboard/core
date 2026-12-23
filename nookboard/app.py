@@ -9,7 +9,7 @@ from collections import Counter
 from collections.abc import Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import urlsplit
 
 import segno
@@ -21,6 +21,7 @@ from pydantic import BaseModel, Field
 from . import __version__
 from .access import CODE_LIFETIME, Devices, Pairing, is_lan, is_local_name, is_loopback, lan_address, screen_token
 from .backends import Backend, Backends, Launch
+from .calibration import Calibration, CalibrationError
 from .config import Config, ConfigStore, Placement
 from .connection import Connection
 from .device import DeviceControl, DeviceError, reachable
@@ -207,6 +208,7 @@ def create_app(
 ) -> FastAPI:
     """plugins_dir is a development folder: its plugins are loaded in place and never changed."""
     screen = screen or ScreenControl()
+    calibration = Calibration(screen)
     device = device or DeviceControl()
     plugin_store = Store(store_url)
     updates = Updates(plugin_store, core)
@@ -243,6 +245,7 @@ def create_app(
         keeping.cancel()
         if task:
             task.cancel()
+        await calibration.cancel()
         await pictures.close()
         await backends.close()
 
@@ -520,6 +523,24 @@ def create_app(
             return Response(await pictures.draw(items, body.width, body.height), media_type="image/png")
         except PictureError as exc:
             raise HTTPException(503, str(exc)) from None
+
+    @app.get("/api/admin/calibration")
+    async def touch_status():
+        return calibration.status()
+
+    @app.post("/api/admin/calibration/{action}")
+    async def touch_action(action: Literal["start", "cancel", "apply", "reset"]):
+        async with changing:
+            try:
+                if action == "start":
+                    await calibration.start()
+                elif action == "cancel":
+                    await calibration.cancel()
+                else:
+                    await calibration.save(reset=action == "reset")
+            except (CalibrationError, ScreenError) as exc:
+                raise HTTPException(409, str(exc)) from None
+            return calibration.status()
 
     @app.get("/api/admin/screen.png")
     async def screen_picture(request: Request):

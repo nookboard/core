@@ -57,6 +57,17 @@
           <div id="screen-fields"></div>
           <label class="field toggle"><span>무한 스와이프</span><input id="loop" type="checkbox"></label>
           <p class="hint">마지막 페이지에서 더 밀면 첫 페이지로 이어집니다.</p>
+          <div id="touch-controls" hidden>
+            <h2>터치 보정 <span class="hint">ADS7846</span></h2>
+            <p class="hint">LCD에 나타나는 점 다섯 개를 차례로 누르세요.</p>
+            <p id="touch-status" role="status"></p>
+            <div class="actions">
+              <button id="touch-start">보정 시작</button>
+              <button id="touch-apply" class="primary" hidden>보정 적용</button>
+              <button id="touch-cancel" hidden>취소</button>
+              <button id="touch-reset" hidden>보정 제거</button>
+            </div>
+          </div>
           <h2>밤에 화면 끄기</h2>
           <label class="field toggle"><span>밤에 화면 끄기</span><input id="night-enabled" type="checkbox"></label>
           <label class="field"><span>끄는 시간</span><input id="night-start" type="time" required></label>

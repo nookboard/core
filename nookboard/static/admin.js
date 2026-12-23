@@ -165,6 +165,7 @@ function showView() {
   render(); // Settings shared by a plugin's widgets are in two views.
   watchScreen();
   if (view.dataset.view === "store" && !store) loadStore();
+  if (view.dataset.view === "screen") guarded(() => calibrate())();
 }
 
 function go(name) {
@@ -359,6 +360,34 @@ function choice(label, options, value, onchange) {
   input.value = value;
   input.onchange = () => onchange(input.value);
   return h("label", { className: "field" }, h("span", { textContent: label }), input);
+}
+
+let touchTimer;
+let touchRequest = 0;
+
+async function calibrate(action) {
+  if (action === "start" && isDirty()) return toast("변경한 설정을 먼저 저장하세요.");
+  if (action === "reset" && !confirm("Nookboard에서 적용한 터치 보정을 제거할까요?")) return;
+  clearTimeout(touchTimer);
+  const id = ++touchRequest;
+  const path = "/api/admin/calibration";
+  const info = await (action ? api("POST", path + "/" + action) : api("GET", path));
+  if (id !== touchRequest) return;
+  $("touch-controls").hidden = !state.display?.name.startsWith("SPI-") && !info.saved && !info.running && !info.ready;
+  $("touch-start").hidden = info.running || info.ready;
+  $("touch-cancel").hidden = !info.running && !info.ready;
+  $("touch-apply").hidden = !info.ready;
+  $("touch-reset").hidden = info.running || info.ready || !info.saved;
+  $("touch-status").textContent = info.running
+    ? `LCD에서 ${Math.min(info.step + 1, 5)}번째 점을 누르세요. 2분이 지나면 자동 취소됩니다.`
+    : info.ready ? "다섯 점을 확인했습니다. 보정을 적용할까요?"
+    : info.message || (info.saved ? "보정값이 저장되어 있습니다." : "");
+  if (action === "start" || info.ready) $("touch-controls").scrollIntoView({ block: "nearest" });
+  if (info.running) touchTimer = setTimeout(guarded(() => calibrate()), 650);
+}
+
+for (const action of ["start", "apply", "cancel", "reset"]) {
+  $("touch-" + action).onclick = guarded(() => calibrate(action));
 }
 
 function screenFields() {
