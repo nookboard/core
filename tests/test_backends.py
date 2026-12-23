@@ -116,7 +116,7 @@ def test_backend_gets_settings_and_reports_state(live):
         start = live.running()["start"]
         assert start == {
             "type": "start", "settings": {"size": 3}, "secrets": {},
-            "widgets": [{"widget": "main", "settings": {"size": 3}}],
+            "widgets": [{"widget": "main", "columns": 1, "settings": {"size": 3}}],
         }
         assert live.admin()["backends"] == {"live": {"status": "running", "error": None}}
         assert live.count() == 1

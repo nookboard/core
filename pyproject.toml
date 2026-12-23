@@ -22,4 +22,4 @@ packages = ["nookboard", "nookboard.native"]
 version = { attr = "nookboard.__version__" }
 
 [tool.setuptools.package-data]
-nookboard = ["static/*", "static/fonts/*", "sdk/*"]
+nookboard = ["static/*", "static/fonts/*", "sdk/*", "sdk/*/*"]

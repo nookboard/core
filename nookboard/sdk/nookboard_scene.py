@@ -10,6 +10,7 @@ import math
 from nookboard_plugin import GLYPHS
 
 HEIGHT = 66.67
+TALL = 112  # Half of a screen, also of one that is a little wider than 3:2.
 GRID = 24 / 100  # An icon has a grid of 24, here for the full width of the page.
 WEEKDAYS = "월화수목금토일"  # In the order of Python's weekday().
 CREDIT = "Open-Meteo CC BY 4.0"
@@ -17,19 +18,24 @@ CREDIT = "Open-Meteo CC BY 4.0"
 
 # Placing
 
-def page(bg, *parts, anchor=0.5):
-    """The anchor says where the page stands if the space is higher: 0.5 in the middle, 1 at the bottom."""
+def page(bg, *parts, anchor=0.5, tall=False):
+    """The anchor says where the page stands if the space is higher: 0.5 in the middle, 1 at the bottom.
+
+    A tall page is for widgets that share the screen with others. It is TALL high instead of HEIGHT.
+    """
     inside = {"type": "stack", "w": 100, "h": HEIGHT, "at": [0.5, anchor], "children": flat(parts)}
+    if tall:  # Its parts reach below the usual page, whose upper left corner everything is placed from.
+        inside = {"type": "stack", "w": 100, "h": TALL, "at": [0.5, anchor], "children": [inside | {"at": [0, 0]}]}
     return {"type": "stack", "bg": bg, "children": [inside]}
 
 
 def flat(parts):
-    """The nodes in nested lists, without those that are None."""
+    """The nodes in nested lists, without empty values such as None and False."""
     nodes = []
     for part in parts:
         if isinstance(part, list | tuple):
             nodes += flat(part)
-        elif part is not None:
+        elif part:
             nodes.append(part)
     return nodes
 
@@ -206,8 +212,10 @@ def picture(what, x, y, k, white="#fff", sun="#ffd45c", drops="#8fd0ff"):
     return shapes(white, *cloud(x, y + 0.5 * k, k)) + shapes(sun if what == "storm" else drops, *below)
 
 
-def credit(color, x=None):
+def credit(color, x=None, tall=False):
     """In the lower right corner, or starting at x."""
+    if tall:
+        return right(CREDIT, 4, 95, TALL - 5.5, color, 500)
     return right(CREDIT, 2.6, 96, 63.1, color, 500) if x is None else words(CREDIT, 2.6, x, 63.1, color, 500)
 
 

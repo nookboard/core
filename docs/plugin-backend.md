@@ -21,10 +21,11 @@ UTF-8 JSON을 한 줄에 하나씩 주고받습니다. 한 줄은 최대 64KB입
 {"type": "start",
  "settings": {"url": "http://192.168.0.10:8123"},
  "secrets": {"token": "..."},
- "widgets": [{"widget": "entities", "settings": {"entity": "sensor.living_room"}}]}
+ "widgets": [{"widget": "entities", "columns": 1, "settings": {"entity": "sensor.living_room"}}]}
 ```
 
 `widgets`는 저장된 화면에 배치된 이 플러그인의 위젯입니다. 백엔드가 필요한 데이터만 가져오게 하려고 넣습니다.
+`columns`는 그 페이지를 나눠 쓰는 위젯의 수입니다. 좁은 자리에 맞는 배치를 고를 때 씁니다.
 설정과 위젯 설정에는 기본값이 채워져 있습니다.
 
 **백엔드 → 코어.** 언제든지 보낼 수 있습니다.

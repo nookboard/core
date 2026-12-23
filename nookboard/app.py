@@ -127,9 +127,13 @@ def settings_errors(draft: Draft, registry: Registry) -> list[str]:
 def wanted_backends(config: Config, registry: Registry, vault: Vault) -> dict[str, Launch | str]:
     """The backends of all widgets on the display: how to run each, or what is wrong with its settings."""
     placed: dict[str, list[Placement]] = {}
-    for item in (item for page in effective_pages(config, registry) for item in page):
-        if item.plugin not in config.disabled and registry.widget(item.plugin, item.widget):
-            placed.setdefault(item.plugin, []).append(item)
+    columns: dict[str, list[int]] = {}  # For each of them, how many widgets share its page. See shown_pages().
+    for page in effective_pages(config, registry):
+        shown = [item for item in page if item.plugin not in config.disabled]
+        for item in shown:
+            if registry.widget(item.plugin, item.widget):
+                placed.setdefault(item.plugin, []).append(item)
+                columns.setdefault(item.plugin, []).append(len(shown))
 
     wanted: dict[str, Launch | str] = {}
     for plugin_id, items in placed.items():
@@ -152,8 +156,11 @@ def wanted_backends(config: Config, registry: Registry, vault: Vault) -> dict[st
             "settings": manifest.defaults() | values[plugin_id],
             "secrets": secrets,
             "widgets": [
-                {"widget": i.widget, "settings": registry.widget(plugin_id, i.widget).defaults() | i.settings}
-                for i in items
+                {
+                    "widget": i.widget, "columns": count,
+                    "settings": registry.widget(plugin_id, i.widget).defaults() | i.settings,
+                }
+                for i, count in zip(items, columns[plugin_id])
             ],
         }
         folder = plugin.path.resolve() / "backend"

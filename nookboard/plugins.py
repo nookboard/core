@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 
 from . import __version__, numbers
 from .fonts import FONTS
+from .sdk.nookboard_themes import THEMES
 
 log = logging.getLogger(__name__)
 
@@ -18,15 +19,21 @@ log = logging.getLogger(__name__)
 Id = Field(pattern=r"^[a-z][a-z0-9-]*$")
 
 
-def with_fonts(schema: dict[str, Any]) -> dict[str, Any]:
-    """Turn every {"format": "font"} setting into a choice between the core's fonts."""
-    choices = [{"const": id, "title": name} for id, name in FONTS.items()]
+# What the core offers for settings with these formats: the names by id, and the usual choice.
+OFFERED = {"font": (FONTS, "body"), "theme": (THEMES, "plain")}
+
+
+def with_offered(schema: dict[str, Any]) -> dict[str, Any]:
+    """Turn every {"format": "font"} or {"format": "theme"} setting into a choice between what the core has."""
     props = dict(schema.get("properties", {}))
     for key, spec in props.items():
-        if isinstance(spec, dict) and spec.get("format") == "font":
-            props[key] = {"default": "body"} | spec | {"type": "string", "oneOf": choices}
-            if props[key]["default"] not in FONTS:
-                raise ValueError(f"unknown font {props[key]['default']!r} in setting {key!r}")
+        kind = spec.get("format") if isinstance(spec, dict) else None
+        if isinstance(kind, str) and kind in OFFERED:
+            names, usual = OFFERED[kind]
+            choices = [{"const": id, "title": name} for id, name in names.items()]
+            props[key] = {"default": usual} | spec | {"type": "string", "oneOf": choices}
+            if props[key]["default"] not in names:
+                raise ValueError(f"unknown {kind} {props[key]['default']!r} in setting {key!r}")
     return schema | {"properties": props} if props else schema
 
 
@@ -53,7 +60,7 @@ class Configurable(BaseModel):
         except SchemaError as exc:
             raise ValueError(f"invalid settings schema: {exc.message}") from None
         check_choices(schema)
-        return with_fonts(schema)
+        return with_offered(schema)
 
     def defaults(self) -> dict[str, Any]:
         props = self.settings.get("properties", {})

@@ -6,7 +6,7 @@ from conftest import add_plugin
 
 def test_default_pages_show_installed_widgets(board):
     assert "불러오는 중" in board.pages()[0][0]["message"]
-    assert board.started()["widgets"] == [{"widget": "main", "settings": {"size": 3}}]
+    assert board.started()["widgets"] == [{"widget": "main", "columns": 1, "settings": {"size": 3}}]
 
 
 def test_configured_settings_override_defaults(board):

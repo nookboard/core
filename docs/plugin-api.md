@@ -76,6 +76,15 @@ clock/
 "titleFont": { "type": "string", "format": "font", "title": "제목 글꼴", "default": "display" }
 ```
 
+### 테마
+
+`"format": "theme"`을 넣으면 코어에 있는 [테마](themes.md)의 선택 상자가 나옵니다. `default`를 생략하면 `plain`입니다.
+코어에 테마가 추가되면 선택지도 늘어납니다. 코어 0.8.0부터 지원하므로 `core`를 함께 적으세요.
+
+```json
+"theme": { "type": "string", "format": "theme", "title": "테마" }
+```
+
 ### 검색해서 고르기
 
 선택지가 수백 개가 넘으면 `"format": "search"`를 씁니다. 관리 화면에 검색창이 나오고, 고른 선택지의 `const`가 설정값이 됩니다.
@@ -100,10 +109,11 @@ clock/
 코어는 stdin으로 한 줄을 보냅니다. 기본값이 채워진 설정과, 화면에 놓인 이 플러그인의 위젯이 들어 있습니다.
 
 ```json
-{"type": "start", "settings": {}, "secrets": {}, "widgets": [{"widget": "main", "settings": {"size": 20}}]}
+{"type": "start", "settings": {}, "secrets": {}, "widgets": [{"widget": "main", "columns": 1, "settings": {"size": 20}}]}
 ```
 
-백엔드는 stdout으로 위젯마다 화면을 보냅니다. `widget`은 `widgets`에서 몇 번째인지입니다. 요소는 [화면 형식](view-format.md)에 있습니다.
+백엔드는 stdout으로 위젯마다 화면을 보냅니다. `widget`은 `widgets`에서 몇 번째인지입니다.
+`columns`는 그 위젯의 페이지를 몇 개의 위젯이 나란히 나눠 쓰는지이며, 코어 0.8.0부터 있습니다. 요소는 [화면 형식](view-format.md)에 있습니다.
 
 ```python
 import json, sys, threading
@@ -130,7 +140,7 @@ while True:
 
 ### 코어 모듈
 
-`nookboard_plugin`, `nookboard_scene`, `nookboard_weather`는 코어가 제공하는 모듈입니다. 쓰지 않아도 됩니다.
+`nookboard_plugin`, `nookboard_themes`, `nookboard_scene`, `nookboard_weather`는 코어가 제공하는 모듈입니다. 쓰지 않아도 됩니다.
 
 ```python
 from nookboard_plugin import Screen, begin, column, text
@@ -142,7 +152,8 @@ while not stop.wait(5):
 ```
 
 `text`, `row`, `column`, `box`는 [화면 형식](view-format.md)의 요소를 만들고, `flap`, `CARD`, `SKY`, `GLYPHS`로 간단한 카드와 숫자판을 만들 수 있습니다.
-`nookboard_scene`은 공식 플러그인의 테마가 쓰는 모듈입니다. 글자와 도형을 화면의 정해진 자리에 놓습니다(`page`, `words`, `panel`, `shapes`, `picture`).
+`nookboard_themes`는 공식 플러그인의 [테마](themes.md)입니다.
+`nookboard_scene`은 테마가 쓰는 도구입니다. 글자와 도형을 화면의 정해진 자리에 놓습니다(`page`, `words`, `panel`, `shapes`, `picture`).
 `nookboard_weather`에는 날씨 지역의 좌표(`PLACES`, `place`)와 날씨 코드별 아이콘(`icon`)이 있습니다.
 `backend/`에 같은 이름의 파일이 있으면 그 파일을 씁니다.
 
