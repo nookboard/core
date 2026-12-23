@@ -41,11 +41,14 @@ def check_choices(schema: dict[str, Any]) -> None:
     """A {"format": "search"} setting names the file with its choices, which would be too long for the manifest.
 
     A .json file lists them. A .py file in the backend's folder finds them, for choices that differ in every home.
+    With "query" it gets what was typed, for choices that are too many to list.
     """
     for key, spec in schema.get("properties", {}).items():
         if isinstance(spec, dict) and spec.get("format") == "search":
             if spec.get("type") != "string" or not re.fullmatch(r"[A-Za-z0-9_-]+\.(json|py)", str(spec.get("choices"))):
                 raise ValueError(f"setting {key!r} needs the type string, and a .json or .py file as choices")
+            if spec.get("query", False) not in ((True, False) if spec["choices"].endswith(".py") else (False,)):
+                raise ValueError(f"setting {key!r} can have a query only with a .py file as choices")
 
 
 class Configurable(BaseModel):

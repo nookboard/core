@@ -441,18 +441,20 @@ function fold(key, title, children, open = false) {
 
 const MAX_FOUND = 50;
 const FRESH = 60_000;
+const TYPING = 500; // Every search is a request to a service on the internet, so wait for the end of the word.
 const choiceFiles = new Map(); // Long lists, loaded once for each version of a plugin.
 
 /** Whether a program of the plugin finds the choices. They depend on its settings and secrets, and can change. */
 const isProgram = (file) => file.endsWith(".py");
 
-function loadChoices(plugin, file) {
+/** With a query, the program itself searches for it. An empty one asks what the current value is called. */
+function loadChoices(plugin, file, query) {
   let key = `${plugin.id} ${plugin.version} ${file}`;
   const settings = draft.plugin_settings[plugin.id] ?? {};
-  if (isProgram(file)) key += ` ${JSON.stringify(settings)}`;
+  if (isProgram(file)) key += ` ${JSON.stringify([settings, query])}`;
   if (!choiceFiles.has(key)) {
     const path = `/api/admin/plugins/${encodeURIComponent(plugin.id)}/choices/${encodeURIComponent(file)}`;
-    const request = isProgram(file) ? api("POST", path, { settings }) : api("GET", path);
+    const request = isProgram(file) ? api("POST", path, { settings, query }) : api("GET", path);
     const loading = request.then((all) => all.map((one) => ({ ...one, text: searchable(Object.values(one).join(" ")) })));
     loading.catch(() => choiceFiles.delete(key)); // Try again next time.
     choiceFiles.set(key, loading);
@@ -496,6 +498,7 @@ function searchField(label, spec, value, plugin, set) {
   let active = -1;
   let shown = ""; // What the field says without a search.
   let latest; // The request whose answer counts.
+  let typing; // The timer until the program searches.
 
   const say = (el, text) => {
     el.textContent = text;
@@ -509,6 +512,7 @@ function searchField(label, spec, value, plugin, set) {
     list.children[index].scrollIntoView({ block: "nearest" });
   };
   const close = () => {
+    clearTimeout(typing);
     list.hidden = true;
     say(status, "");
     mark(-1);
@@ -526,14 +530,46 @@ function searchField(label, spec, value, plugin, set) {
     close();
     if (!same) set(value);
   };
-  const option = (title, description, next, index) => {
-    const el = h("li", { id: `${list.id}-${index}`, onclick: () => pick(next) }, h("span", { textContent: title }));
+  const option = (title, description, next, index, one) => {
+    const choose = () => {
+      if (one) all = [one]; // Its name is not in a list that was loaded before.
+      pick(next);
+    };
+    const el = h("li", { id: `${list.id}-${index}`, onclick: choose }, h("span", { textContent: title }));
     if (description) el.append(h("span", { className: "hint", textContent: description }));
     el.setAttribute("role", "option");
     el.onpointerdown = (event) => event.preventDefault(); // Keep the focus, or the list would close before the click.
     return el;
   };
+  /** Lets the program search, once nothing was typed for a moment. */
+  const ask = () => {
+    const query = input.value.trim();
+    say(chosen, "");
+    close();
+    if (query.length < 2) return say(status, query && "두 글자 이상 입력하세요");
+    say(status, "찾는 중…");
+    typing = setTimeout(async () => {
+      let found = [];
+      let problem = "검색 결과가 없습니다";
+      try {
+        found = await loadChoices(plugin, spec.choices, query);
+      } catch (error) {
+        problem = error.message;
+      }
+      if (document.activeElement !== input || input.value.trim() !== query) return;
+      show(found, problem);
+    }, TYPING);
+  };
+  const show = (found, problem) => {
+    list.replaceChildren(...found.slice(0, MAX_FOUND).map((one, i) => option(one.title, one.description, one.const, i, one)));
+    list.hidden = !found.length;
+    input.setAttribute("aria-expanded", !list.hidden);
+    mark(-1);
+    list.scrollTop = 0;
+    say(status, found.length ? `${found.length}개` : problem);
+  };
   const search = (event) => {
+    if (spec.query) return ask();
     const query = input.value.trim();
     say(chosen, ""); // It describes the old choice.
     if (!query) return close();
@@ -553,7 +589,7 @@ function searchField(label, spec, value, plugin, set) {
   };
 
   const load = async () => {
-    const loading = latest = loadChoices(plugin, spec.choices);
+    const loading = latest = loadChoices(plugin, spec.choices, spec.query ? "" : undefined);
     let problem = "";
     try {
       const loaded = await loading;
@@ -561,7 +597,8 @@ function searchField(label, spec, value, plugin, set) {
       all = loaded;
     } catch (error) {
       if (loading !== latest) return;
-      problem = `${isProgram(spec.choices) ? error.message : "검색 목록을 불러오지 못했습니다"}. 값을 직접 입력할 수 있습니다`;
+      problem = isProgram(spec.choices) ? error.message : "검색 목록을 불러오지 못했습니다";
+      if (!spec.query) problem += ". 값을 직접 입력할 수 있습니다";
     }
     const focused = document.activeElement === input;
     if (focused && input.value !== shown) search();
@@ -577,7 +614,7 @@ function searchField(label, spec, value, plugin, set) {
   input.oninput = search;
   input.onfocus = () => {
     input.select();
-    if (isProgram(spec.choices)) load(); // The address or the token may be another one by now.
+    if (isProgram(spec.choices) && !spec.query) load(); // The address or the token may be another one by now.
   };
   input.onblur = () => {
     if (!input.value.trim() && value) pick("");

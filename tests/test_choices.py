@@ -43,7 +43,7 @@ def test_any_text_can_be_saved(board):
 
 
 @pytest.mark.parametrize("spec", [
-    {"choices": "../stops.json"}, {"choices": "/etc/passwd"}, {"choices": None}, {"type": "integer"},
+    {"choices": "../stops.json"}, {"choices": "/etc/passwd"}, {"choices": None}, {"type": "integer"}, {"query": True},
 ])
 def test_wrong_choices_are_reported(board, spec):
     search_plugin(board, **spec)
@@ -104,6 +104,14 @@ def test_a_program_gets_the_draft_and_the_secrets(board, runner):
         assert (found["const"], found["description"]) == ("a", "b")
         assert json.loads(found["title"]) == {"type": "choices", "settings": {"url": url}, "secrets": {"token": "s3cret"}}
     assert phone.post(PATH, json={"settings": {"url": "x" * 21}}).status_code == 422
+
+
+def test_a_program_that_searches_gets_what_was_typed(board, runner):
+    phone = program_plugin(board, PROGRAMS["echo"])
+    for query in ("안동", ""):
+        [found] = phone.post(PATH, json={"settings": {}, "query": query}).json()
+        assert json.loads(found["title"])["query"] == query
+    assert phone.post(PATH, json={"settings": {}, "query": "가" * 101}).status_code == 422
 
 
 def test_more_choices_than_fit_in_one_message(board, runner):

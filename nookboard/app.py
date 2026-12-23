@@ -77,6 +77,7 @@ class SecretValue(BaseModel):
 
 class ChoicesRequest(BaseModel):
     settings: dict[str, Any]  # Those that all widgets of the plugin share, maybe not saved yet.
+    query: str | None = Field(None, max_length=100)  # For programs that search by themselves.
 
 
 class Draft(BaseModel):
@@ -613,6 +614,8 @@ def create_app(
         if errors := plugin.manifest.errors(body.settings) + missing:
             raise HTTPException(422, "\n".join(errors))
         start = {"type": "choices", "settings": plugin.manifest.defaults() | body.settings, "secrets": stored}
+        if body.query is not None:
+            start["query"] = body.query
         try:
             return await find_choices(plugin_id, plugin_launch(plugin, name, start))
         except ChoicesError as exc:

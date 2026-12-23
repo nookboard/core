@@ -129,6 +129,20 @@ clock/
 - 관리 화면은 받은 목록을 최대 1분 동안 다시 씁니다. 공통 설정이나 비밀값이 바뀌면 새로 찾습니다.
 - 필수 비밀값이 없으면 실행하지 않고, 필요한 비밀값을 알려 줍니다.
 
+#### 입력한 이름으로 찾기
+
+지명처럼 선택지가 너무 많아 목록으로 줄 수 없으면 `"query": true`를 더합니다. 코어 0.12.0부터 지원합니다.
+
+```json
+"place": { "type": "string", "format": "search", "choices": "places.py", "query": true, "title": "지역", "default": "seoul" }
+```
+
+- 두 글자 이상 입력하고 잠시 멈추면 프로그램이 실행됩니다. 받는 줄에 입력한 글자가 `query`로 들어 있고, 보낸 선택지가 그대로 나옵니다.
+- 설정을 열 때는 `query`가 빈 글자입니다. `settings`에 있는 지금 값의 선택지를 하나 보내면 값 대신 `title`이 나옵니다.
+- 목록에 없는 값은 고를 수 없습니다. 외부 서비스에 검색한다면 이용 약관을 확인하고, `description`에 검색어를 어디로 보내는지 적으세요.
+
+날씨 지역은 `nookboard_places`의 `main()`을 부르면 됩니다. 설정 이름은 `weatherPlace`이고, `nookboard_weather`의 `place()`가 값을 좌표로 바꿉니다.
+
 ## 백엔드
 
 위젯이 화면에 하나라도 있으면 코어가 실행하고, 죽으면 다시 실행합니다. 이유와 자세한 규칙은 [설계 문서](plugin-backend.md)에 있습니다.
@@ -167,7 +181,7 @@ while True:
 
 ### 코어 모듈
 
-`nookboard_plugin`, `nookboard_themes`, `nookboard_scene`, `nookboard_weather`는 코어가 제공하는 모듈입니다. 쓰지 않아도 됩니다.
+`nookboard_plugin`, `nookboard_themes`, `nookboard_scene`, `nookboard_weather`, `nookboard_places`는 코어가 제공하는 모듈입니다. 쓰지 않아도 됩니다.
 
 ```python
 from nookboard_plugin import Screen, begin, column, text
@@ -181,7 +195,7 @@ while not stop.wait(5):
 `text`, `row`, `column`, `box`는 [화면 형식](view-format.md)의 요소를 만들고, `flap`, `CARD`, `SKY`, `GLYPHS`로 간단한 카드와 숫자판을 만들 수 있습니다.
 `nookboard_themes`는 공식 플러그인의 [테마](themes.md)입니다.
 `nookboard_scene`은 테마가 쓰는 도구입니다. 글자와 도형을 화면의 정해진 자리에 놓습니다(`page`, `words`, `panel`, `shapes`, `picture`).
-`nookboard_weather`에는 날씨 지역의 좌표(`PLACES`, `place`)와 날씨 코드별 아이콘(`icon`)이 있습니다.
+`nookboard_weather`에는 날씨 지역의 좌표(`PLACES`, `place`)와 날씨 코드별 아이콘(`icon`)이, `nookboard_places`에는 [지역 검색](#입력한-이름으로-찾기)이 있습니다.
 `backend/`에 같은 이름의 파일이 있으면 그 파일을 씁니다.
 
 ### 비밀값

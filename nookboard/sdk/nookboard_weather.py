@@ -1,5 +1,7 @@
 """Places and icons for plugins that show the weather. Standard library only."""
 
+import re
+
 PLACES = {
     "seoul": (37.57, 126.98), "busan": (35.18, 129.08), "incheon": (37.46, 126.71), "daegu": (35.87, 128.6),
     "daejeon": (36.35, 127.38), "gwangju": (35.16, 126.85), "ulsan": (35.54, 129.31), "sejong": (36.48, 127.29),
@@ -48,9 +50,19 @@ def icon(code, day):
     return [CLOUD]
 
 
+def coordinates(text):
+    """Latitude and longitude at the start of a text such as "36.56,128.73 안동시", or None."""
+    match = re.match(r"\s*(-?\d{1,2}(?:\.\d+)?)\s*,\s*(-?\d{1,3}(?:\.\d+)?)(?:\s|$)", text, re.ASCII)
+    if not match:
+        return None
+    latitude, longitude = map(float, match.groups())
+    return (latitude, longitude) if abs(latitude) <= 90 and abs(longitude) <= 180 else None
+
+
 def place(settings):
-    """Latitude and longitude, or None when a custom place has no coordinates yet."""
-    if settings["weatherPlace"] != "custom":
-        return PLACES[settings["weatherPlace"]]
-    spot = settings.get("weatherLatitude"), settings.get("weatherLongitude")
-    return None if None in spot else spot
+    """Latitude and longitude, or None when there is no such place."""
+    value = settings["weatherPlace"]
+    if value == "custom":  # From before there was a search, with coordinates in settings of their own.
+        spot = settings.get("weatherLatitude"), settings.get("weatherLongitude")
+        return None if None in spot else spot
+    return PLACES.get(value) or coordinates(value)
