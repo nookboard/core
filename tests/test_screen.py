@@ -64,3 +64,12 @@ def test_viewers_at_the_same_moment_share_one_capture(calls, monkeypatch):
         assert len(calls) == 2
 
     asyncio.run(watch())
+
+
+def test_spi_panel_takes_priority_over_hdmi_in_either_order():
+    spi = OUTPUT | {"name": "SPI-1", "modes": [{"width": 480, "height": 320, "current": True}]}
+    for outputs in ([OUTPUT, spi], [spi, OUTPUT]):
+        info = screen.parse(outputs)
+        assert info.name == "SPI-1" and info.current.mode == "480x320"
+    assert screen.parse([spi | {"enabled": False}, OUTPUT]).name == "HDMI-A-1"
+    assert screen.parse([OUTPUT, OUTPUT | {"name": "HDMI-A-2"}]).name == "HDMI-A-1"

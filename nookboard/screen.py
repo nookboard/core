@@ -9,6 +9,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from .outputs import spi_output
+
 log = logging.getLogger(__name__)
 
 TIMEOUT = 5
@@ -52,10 +54,12 @@ async def run(command: str, *args: str) -> bytes:
 
 
 def parse(outputs: list[dict[str, Any]]) -> ScreenInfo:
-    """Describe the first enabled output, which is the one the kiosk uses."""
-    output = next((o for o in outputs if o["enabled"]), None)
-    if output is None:
+    """Prefer the kiosk's SPI panel, otherwise keep the first enabled output."""
+    active = [o for o in outputs if o["enabled"]]
+    if not active:
         raise ScreenError("켜져 있는 화면이 없습니다")
+    connector = spi_output(o["name"] for o in active)
+    output = next((o for o in active if o["name"] == connector), active[0])
     sizes = [(m["width"], m["height"], m.get("current")) for m in output["modes"]]
     modes = list(dict.fromkeys(f"{w}x{h}" for w, h, _ in sizes))
     current = next((f"{w}x{h}" for w, h, active in sizes if active), None)

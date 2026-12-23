@@ -23,6 +23,7 @@ from gi.repository import Gdk, GLib, Gtk  # noqa: E402
 
 from ..local import Server  # noqa: E402
 from ..night import Sleep, light  # noqa: E402
+from ..outputs import spi_output  # noqa: E402
 from .board import Board  # noqa: E402
 from .painter import draw_notice, draw_page  # noqa: E402
 from .panels import Panels, request, use_style  # noqa: E402
@@ -74,7 +75,11 @@ class Display:
         layers.add_overlay(self.panels)
         window.set_child(layers)
         window.set_cursor(Gdk.Cursor.new_from_name("none"))
-        window.fullscreen()
+        monitors = {monitor.get_connector(): monitor for monitor in window.get_display().get_monitors()}
+        if connector := spi_output(monitors):
+            window.fullscreen_on_monitor(monitors[connector])
+        else:
+            window.fullscreen()
         window.present()
 
         threading.Thread(target=self.poll, daemon=True).start()

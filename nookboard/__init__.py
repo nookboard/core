@@ -1,5 +1,5 @@
 # Plugins may ask for a minimum version of the core, so raise this when they get something new to use.
-__version__ = "0.7.0"
+__version__ = "0.7.1"
 
 
 def numbers(version: str) -> list[int]:

@@ -85,6 +85,10 @@ Pi 화면까지 개발할 때는 먼저 `sudo apt install $(cat deploy/packages.
 systemctl --user stop nookboard-kiosk
 ```
 
+HDMI와 SPI LCD가 함께 켜져 있으면 시작할 때 SPI LCD에 대시보드가 열립니다.
+관리 화면의 **기기 화면** 설정과 미리보기도 SPI LCD를 사용합니다. HDMI에는 데스크톱이 남습니다.
+로그인 후에 SPI LCD를 켰다면 `systemctl --user restart nookboard-kiosk`로 화면을 다시 띄우세요.
+
 화면은 GTK4로 그립니다. 처음 실행할 때 글꼴을 `~/.local/share/nookboard/fonts/`에 풀어 둡니다(52MB).
 
 ### 밤에 화면 끄기
