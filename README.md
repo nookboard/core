@@ -6,16 +6,35 @@
 
 ## 설치
 
-Raspberry Pi OS 데스크톱(labwc)과 자동 로그인을 기준으로 합니다.
+Raspberry Pi OS 데스크톱(labwc)에서 자동 로그인을 켜고, Pi 터미널이나 SSH에서 아래 한 줄을 실행하세요.
+데스크톱에 로그인하는 계정을 사용하세요.
 
 ```bash
-sudo apt install gir1.2-gtk-4.0 python3-gi-cairo python3-venv woff2 wlr-randr grim bubblewrap
-mkdir -p /tmp/nookboard
-curl -fL https://github.com/nookboard/core/releases/latest/download/nookboard.tar.gz | tar xz -C /tmp/nookboard
-(cd /tmp/nookboard && python3 -m nookboard.updater)
+curl -fsSL https://raw.githubusercontent.com/nookboard/core/main/install.py | python3 -I -
 ```
 
-서버가 바로 시작되고, 다음 로그인부터 Pi 화면도 함께 시작됩니다. 처음에는 플러그인이 없으니 관리 화면의 스토어에서 설치하세요.
+[설치 프로그램](install.py)이 최신 배포판을 확인하고 필요한 패키지와 자동 시작을 설정합니다.
+시스템 패키지가 빠져 있으면 설치 도중에만 `sudo` 비밀번호를 요청할 수 있습니다. 명령 앞에 `sudo`를 붙이지 마세요.
+
+Pi 화면에 나온 QR 코드를 휴대폰으로 스캔하고 관리 화면의 **스토어**에서 첫 플러그인을 설치하세요.
+화면이 열리지 않으면 Pi 데스크톱에 다시 로그인하세요.
+
+<details>
+<summary>파일을 먼저 확인하거나 이미 받은 소스에서 설치하기</summary>
+
+저장소를 받은 경우 `core` 폴더에서 `python3 -I install.py`를 실행하세요.
+파일만 따로 받으려면 다음 명령을 사용하세요.
+
+```bash
+curl -fSLO https://raw.githubusercontent.com/nookboard/core/main/install.py
+less install.py
+python3 -I install.py
+```
+
+이 방법도 최신 배포판을 설치합니다. 이미 설치했다면 같은 명령으로 업데이트할 수 있습니다.
+개발 중인 코드를 실행하려면 [개발 폴더에서 실행](#개발-폴더에서-실행)을 참고하세요.
+
+</details>
 
 ## 업데이트
 
@@ -49,7 +68,8 @@ python3 -m venv .venv
 .venv/bin/nookboard
 ```
 
-서버가 뜬 뒤 다른 터미널에서 `./deploy/native.sh`로 Pi 화면을 띄웁니다. 필요한 패키지는 [설치](#설치)에 있습니다.
+Pi 화면까지 개발할 때는 먼저 `sudo apt install $(cat deploy/packages.txt)`로 시스템 패키지를 설치하세요.
+서버가 뜬 뒤 다른 터미널에서 `./deploy/native.sh`로 Pi 화면을 띄웁니다.
 
 로그인할 때 배포판 대신 개발 폴더를 실행하려면 `./deploy/install.sh`를 실행하고 다시 로그인합니다.
 배포판으로 돌아가려면 `~/.local/share/nookboard/core/current/deploy/install.sh`를 실행합니다.
@@ -165,7 +185,7 @@ cd ~/.local/share/nookboard/core/current
 ## 테스트
 
 ```bash
-.venv/bin/pytest
+.venv/bin/python -m pytest
 ```
 
 ## 배포
