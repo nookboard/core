@@ -5,8 +5,9 @@ import hashlib
 import json
 import secrets
 import socket
+import time
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Literal
@@ -24,7 +25,7 @@ from .backends import Backend, Backends, Launch
 from .calibration import Calibration, CalibrationError
 from .config import Config, ConfigStore, Placement
 from .connection import Connection
-from .device import DeviceControl, DeviceError, reachable
+from .device import DeviceControl, DeviceError, facts, reachable
 from .install import MAX_UPLOAD, InstallError, back, install, installed, previous_versions, remove
 from .local import HEADER, TOKEN
 from .native.board import EMPTY
@@ -39,6 +40,7 @@ from .vault import Vault
 
 STATIC = Path(__file__).parent / "static"
 COOKIE = "nookboard_device"
+SILENT = 10  # Seconds without a question from the Pi's screen until it counts as gone. It asks every two.
 
 
 class PairRequest(BaseModel):
@@ -52,6 +54,21 @@ class NetworkName(BaseModel):
 
 class NetworkLogin(NetworkName):
     password: str | None = Field(default=None, max_length=64)
+
+
+class Switch(BaseModel):
+    on: bool
+
+
+class NetworkSwitch(NetworkName, Switch):
+    pass
+
+
+class DisplaySettings(BaseModel):
+    """What the Pi's screen can change about itself. The rest is on the admin page."""
+
+    loop: bool
+    night: Night
 
 
 class SecretValue(BaseModel):
@@ -79,6 +96,13 @@ class ConfigUpdate(Draft):
     night: Night
 
 
+class ShowPage(BaseModel):
+    """A page of the saved settings with this revision, to be put on the Pi's screen."""
+
+    revision: str
+    page: int = Field(ge=0)
+
+
 def effective_pages(config: Config, registry: Registry) -> list[list[Placement]]:
     if config.pages is not None:
         return config.pages
@@ -86,6 +110,14 @@ def effective_pages(config: Config, registry: Registry) -> list[list[Placement]]
         [Placement(plugin=p.manifest.id, widget=w.id)]
         for p in registry.plugins.values()
         for w in p.manifest.widgets
+    ]
+
+
+def displayed_pages(config: Config, registry: Registry) -> list[int]:
+    """Which pages reach the display. Empty ones and those of switched-off plugins do not."""
+    return [
+        index for index, page in enumerate(effective_pages(config, registry))
+        if any(item.plugin not in config.disabled for item in page)
     ]
 
 
@@ -105,11 +137,11 @@ def shown_pages(config: Config, registry: Registry, find: Callable[[str], Backen
             return {"message": backend.error}
         return {"message": f"{widget.name}: 불러오는 중", "loading": True}
 
-    pages = [
-        [show(item) for item in page if item.plugin not in config.disabled]
-        for page in effective_pages(config, registry)
+    pages = effective_pages(config, registry)
+    return [
+        [show(item) for item in pages[index] if item.plugin not in config.disabled]
+        for index in displayed_pages(config, registry)
     ]
-    return [page for page in pages if page]
 
 
 def settings_errors(draft: Draft, registry: Registry) -> list[str]:
@@ -229,6 +261,8 @@ def create_app(
     connection = Connection(device, online, backends.fetch_again)
     boot = secrets.token_hex(4)
     displayed = False  # Whether the Pi's screen has asked for its pages.
+    reported: tuple[float, int, bool] | None = None  # When the screen last told its page, and whether it is dark.
+    show: dict[str, Any] | None = None  # The last request to turn to a page. Its id tells it from older ones.
     # Changing the screen takes a moment, and no other change may slip in meanwhile.
     changing = asyncio.Lock()
 
@@ -279,9 +313,11 @@ def create_app(
         return {id: {"status": b.status, "error": b.error} for id, b in found.items()}
 
     @app.get("/api/display/state")
-    async def display_state():
-        nonlocal displayed
+    async def display_state(page: int | None = None, dark: bool = False):
+        nonlocal displayed, reported
         displayed = True
+        if page is not None:
+            reported = time.monotonic(), page, dark
         return {
             "boot": boot,
             "loop": store.config.loop,
@@ -289,7 +325,33 @@ def create_app(
             "pages": shown_pages(store.config, registry, backends.get),
             "paired": bool(devices.items),
             "pairing": pairing.id,
+            "show": show,
         }
+
+    def on_screen() -> bool:
+        return reported is not None and time.monotonic() - reported[0] < SILENT
+
+    @app.get("/api/admin/display")
+    async def admin_display():
+        """The page on the Pi's screen, as an index into the pages of the saved settings."""
+        shown = displayed_pages(store.config, registry)
+        page = shown[reported[1]] if on_screen() and 0 <= reported[1] < len(shown) else None
+        return {
+            "revision": store.config.revision, "online": on_screen(), "page": page,
+            "dark": on_screen() and reported[2],
+        }
+
+    @app.post("/api/admin/display", status_code=204)
+    async def show_page(body: ShowPage):
+        nonlocal show
+        if body.revision != store.config.revision:
+            raise HTTPException(409, "다른 기기에서 설정을 먼저 바꿨습니다")
+        shown = displayed_pages(store.config, registry)
+        if body.page not in shown:
+            raise HTTPException(422, "이 페이지는 Pi 화면에 나오지 않습니다")
+        if not on_screen():
+            raise HTTPException(503, "Pi 화면이 응답하지 않습니다")
+        show = {"id": secrets.token_hex(4), "page": shown.index(body.page)}
 
     @app.post("/api/display/pairing")
     async def open_pairing():
@@ -354,38 +416,74 @@ def create_app(
         return {
             "name": socket.gethostname(),
             "address": address and f"{address}:{port}",
-            "internet": await online(),
+            "version": __version__,
+            "display": {"loop": store.config.loop, "night": store.config.night},
+            "devices": [{"id": d.id, "name": d.name, "created": d.created} for d in devices.items],
         }
+
+    @app.get("/api/device/facts")
+    async def device_facts():
+        return facts()
+
+    @app.put("/api/device/display", status_code=204)
+    async def change_display(body: DisplaySettings):
+        async with changing:
+            config = store.config.model_copy(update={"loop": body.loop, "night": body.night})
+            if config != store.config:  # Saving the same again would leave nothing to undo.
+                await change_config(config)
+
+    @app.delete("/api/device/devices/{device_id}", status_code=204)
+    @app.delete("/api/admin/devices/{device_id}", status_code=204)
+    async def remove_device(device_id: str):
+        if not devices.remove(device_id):
+            raise HTTPException(404, "이미 해제된 기기입니다")
+
+    async def finish(work: Awaitable[Any]) -> Any:
+        """Finish even if the screen goes away, or the device could be left without a network."""
+        try:
+            return await asyncio.shield(work)
+        except DeviceError as exc:
+            raise HTTPException(503, str(exc)) from None
+
+    @app.get("/api/device/wifi")
+    async def wifi():
+        return await finish(device.wifi())
+
+    @app.put("/api/device/wifi", status_code=204)
+    async def switch_wifi(body: Switch):
+        await finish(connection.switch_wifi(body.on))
+
+    @app.get("/api/device/diagnosis")
+    async def diagnosis():
+        return await finish(connection.diagnose())
+
+    @app.post("/api/device/reconnect", status_code=204)
+    async def reconnect():
+        await finish(connection.reconnect())
+
+    @app.post("/api/device/disconnect", status_code=204)
+    async def disconnect():
+        await finish(connection.disconnect())
+
+    @app.put("/api/device/automatic", status_code=204)
+    async def set_automatic(body: NetworkSwitch):
+        await finish(device.set_automatic(body.ssid, body.on))
 
     @app.post("/api/device/refresh", status_code=204)
     async def refresh():
-        try:
-            # Finish even if the screen goes away, as when joining a network.
-            await asyncio.shield(connection.refresh())
-        except DeviceError as exc:
-            raise HTTPException(503, str(exc)) from None
+        await finish(connection.refresh())
 
     @app.get("/api/device/networks")
     async def networks(rescan: bool = False):
-        try:
-            return await device.networks(rescan)
-        except DeviceError as exc:
-            raise HTTPException(503, str(exc)) from None
+        return await finish(device.networks(rescan))
 
     @app.post("/api/device/connect", status_code=204)
     async def connect(body: NetworkLogin):
-        try:
-            # Finish even if the page goes away, or the device could be left without a network.
-            await asyncio.shield(device.connect(body.ssid, body.password))
-        except DeviceError as exc:
-            raise HTTPException(503, str(exc)) from None
+        await finish(device.connect(body.ssid, body.password))
 
     @app.post("/api/device/forget", status_code=204)
     async def forget(body: NetworkName):
-        try:
-            await device.forget(body.ssid)
-        except DeviceError as exc:
-            raise HTTPException(503, str(exc)) from None
+        await finish(device.forget(body.ssid))
 
     @app.post("/api/device/restart", status_code=204)
     async def restart_from_screen():
@@ -393,17 +491,11 @@ def create_app(
 
     @app.post("/api/device/reboot", status_code=204)
     async def reboot():
-        try:
-            await device.reboot()
-        except DeviceError as exc:
-            raise HTTPException(503, str(exc)) from None
+        await finish(device.reboot())
 
     @app.post("/api/device/poweroff", status_code=204)
     async def power_off():
-        try:
-            await device.power_off()
-        except DeviceError as exc:
-            raise HTTPException(503, str(exc)) from None
+        await finish(device.power_off())
 
     @app.post("/api/pair", status_code=204)
     async def pair(body: PairRequest, response: Response):
@@ -637,11 +729,6 @@ def create_app(
         if not vault.remove(plugin_id, name):
             raise HTTPException(404, "저장된 비밀값이 없습니다")
         run_backends()
-
-    @app.delete("/api/admin/devices/{device_id}", status_code=204)
-    async def remove_device(device_id: str):
-        if not devices.remove(device_id):
-            raise HTTPException(404, "이미 해제된 기기입니다")
 
     @app.post("/api/admin/restart", status_code=204)
     async def restart_server():

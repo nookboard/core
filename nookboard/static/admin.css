@@ -82,6 +82,10 @@ input[type="checkbox"] { flex: none; width: 24px; min-height: 24px; accent-color
 .thumb .frame { display: grid; place-content: center; overflow: hidden; border-radius: 6px; background: var(--panel); color: var(--muted); font-size: .8rem; }
 .thumb .frame img { display: block; width: 100%; }
 .thumb .name { overflow: hidden; font-size: .8rem; text-overflow: ellipsis; white-space: nowrap; }
+.thumb.on-pi .frame { outline: 2px solid var(--fg); outline-offset: -2px; }
+.thumb .on-pi-label { font-size: .75rem; font-weight: 600; }
+.row.show { min-height: 44px; margin-top: .75rem; }
+.row.show .hint { margin: 0; }
 .thumb.add .frame { outline: 1px dashed var(--line); outline-offset: -1px; color: var(--accent); font-size: 1.5rem; }
 .page { margin-bottom: 1rem; padding: 1rem; border-radius: 12px; background: var(--panel); }
 .row { display: flex; align-items: center; gap: .5rem; }

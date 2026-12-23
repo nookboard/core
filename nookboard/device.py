@@ -4,7 +4,10 @@ import asyncio
 import json
 import os
 import re
+import shutil
 from enum import Enum
+from pathlib import Path
+from typing import Any
 
 from pydantic import BaseModel
 
@@ -32,6 +35,31 @@ class Network(BaseModel):
     supported: bool
     saved: bool
     active: bool
+
+
+class Current(BaseModel):
+    """The Wi-Fi in use, or the one that is being joined."""
+
+    ssid: str
+    connected: bool
+    automatic: bool
+    signal: int | None
+    security: str
+    address: str | None
+    gateway: str | None
+    dns: list[str]
+    hardware: str | None
+
+
+class Saved(BaseModel):
+    ssid: str
+    automatic: bool
+
+
+class Wifi(BaseModel):
+    on: bool
+    current: Current | None
+    saved: list[Saved]
 
 
 class _Found(BaseModel):
@@ -153,6 +181,84 @@ class DeviceControl:
         ]
         return sorted(networks, key=lambda n: (not n.active, not n.saved, -n.signal))
 
+    async def _wifi_devices(self) -> dict[str, str]:
+        """The state of every Wi-Fi interface."""
+        out = await run("nmcli", "-t", "-f", "DEVICE,TYPE,STATE", "device")
+        return {name: state for name, kind, state in rows(out) if kind == "wifi"}
+
+    async def joined(self) -> bool:
+        """Whether a Wi-Fi is connected, even if a cable carries the traffic."""
+        return "connected" in (await self._wifi_devices()).values()
+
+    async def wifi(self) -> Wifi:
+        on = (await run("nmcli", "radio", "wifi")).strip() == "enabled"
+        profiles = await self._saved()
+        saved = [
+            Saved(ssid=ssid, automatic=any([await self._automatic(uuid) for uuid in uuids]))
+            for ssid, uuids in sorted(profiles.items())
+        ]
+        uuid = await self._active() if on else None
+        ssid = next((name for name, uuids in profiles.items() if uuid in uuids), None)
+        if ssid is None:
+            return Wifi(on=on, current=None, saved=saved)
+        return Wifi(on=on, current=await self._current(ssid, uuid), saved=saved)
+
+    async def _current(self, ssid: str, uuid: str) -> Current:
+        devices = await self._wifi_devices()
+        interface = next((name for name, state in devices.items() if state.startswith("connect")), None)
+        details: dict[str, list[str]] = {}
+        if interface:
+            out = await run(
+                "nmcli", "-t", "-e", "no", "-f", "GENERAL.HWADDR,IP4.ADDRESS,IP4.GATEWAY,IP4.DNS",
+                "device", "show", interface,
+            )
+            for line in out.splitlines():
+                name, _, value = line.partition(":")  # Several values are numbered, as in IP4.DNS[1].
+                if value and value != "--":
+                    details.setdefault(name.partition("[")[0], []).append(value)
+        found = (await self._scan(False)).get(ssid)
+
+        def first(name: str) -> str | None:
+            return next(iter(details.get(name, [])), None)
+
+        address = first("IP4.ADDRESS")
+        return Current(
+            ssid=ssid, connected=devices.get(interface) == "connected", automatic=await self._automatic(uuid),
+            signal=found and found.signal, security=" ".join(sorted(found.security)) if found else "",
+            address=address and address.partition("/")[0], gateway=first("IP4.GATEWAY"),
+            dns=details.get("IP4.DNS", []), hardware=first("GENERAL.HWADDR"),
+        )
+
+    async def switch_wifi(self, on: bool) -> None:
+        async with self._changing:
+            try:
+                await run("nmcli", "radio", "wifi", "on" if on else "off")
+            except DeviceError:
+                raise DeviceError(f"와이파이를 {'켜지' if on else '끄지'} 못했습니다") from None
+
+    async def disconnect(self) -> None:
+        """Leave the Wi-Fi. NetworkManager then joins none by itself."""
+        async with self._changing:
+            for name, state in (await self._wifi_devices()).items():
+                if state.startswith("connect"):
+                    try:
+                        await run("nmcli", "device", "disconnect", name)
+                    except DeviceError:
+                        raise DeviceError("연결을 끊지 못했습니다") from None
+
+    async def set_automatic(self, ssid: str, on: bool) -> None:
+        async with self._changing:
+            uuids = (await self._saved()).get(ssid, [])
+            if not uuids:
+                raise DeviceError("저장된 네트워크가 아닙니다")
+            for uuid in uuids:
+                try:
+                    await run(
+                        "nmcli", "connection", "modify", "uuid", uuid, "connection.autoconnect", "yes" if on else "no"
+                    )
+                except DeviceError:
+                    raise DeviceError("자동 연결을 바꾸지 못했습니다") from None
+
     async def _up(self, uuid: str) -> None:
         await run("nmcli", "--wait", str(CONNECT_WAIT), "connection", "up", "uuid", uuid, timeout=CONNECT_WAIT + 5)
 
@@ -211,14 +317,20 @@ class DeviceControl:
         except DeviceError:
             pass  # A leftover profile does no harm.
 
+    async def _route(self) -> dict[str, Any] | None:
+        """How the traffic leaves this device."""
+        routes = json.loads(await run("ip", "-j", "-4", "route", "show", "default") or "[]")
+        return min(routes, key=lambda r: r.get("metric", 0), default=None)
+
+    async def router_answers(self) -> bool:
+        route = await self._route()
+        return bool(route and "gateway" in route and await answers(route["gateway"], route["dev"]))
+
     async def link(self) -> Link:
         if self._changing.locked():
             return Link.BUSY
-        out = await run("nmcli", "-t", "-f", "DEVICE,TYPE,STATE", "device")
-        wifi = {name: state for name, kind, state in rows(out) if kind == "wifi"}
-        routes = json.loads(await run("ip", "-j", "-4", "route", "show", "default") or "[]")
-        if routes:
-            route = min(routes, key=lambda r: r.get("metric", 0))
+        wifi = await self._wifi_devices()
+        if route := await self._route():
             if wifi.get(route["dev"]) != "connected" or "gateway" not in route:
                 return Link.FINE
             return Link.FINE if await answers(route["gateway"], route["dev"]) else Link.DEAD
@@ -251,10 +363,7 @@ class DeviceControl:
 
     async def forget(self, ssid: str) -> None:
         async with self._changing:
-            uuids = (await self._saved()).get(ssid, [])
-            if await self._active() in uuids:
-                raise DeviceError("사용 중인 네트워크는 삭제할 수 없습니다")
-            for uuid in uuids:
+            for uuid in (await self._saved()).get(ssid, []):
                 try:
                     await run("nmcli", "connection", "delete", "uuid", uuid)
                 except DeviceError:
@@ -271,6 +380,25 @@ class DeviceControl:
             await run("systemctl", "poweroff")
         except DeviceError:
             raise DeviceError("전원을 끄지 못했습니다") from None
+
+
+def facts(root: Path = Path("/")) -> dict[str, Any]:
+    """About the machine. What it does not tell is None."""
+
+    def read(path: str) -> str | None:
+        try:
+            return (root / path).read_text().strip("\0\n ") or None
+        except OSError:
+            return None
+
+    heat, uptime, disk = read("sys/class/thermal/thermal_zone0/temp"), read("proc/uptime"), shutil.disk_usage(root)
+    return {
+        "model": read("proc/device-tree/model"),
+        "temperature": heat and int(heat) / 1000,
+        "uptime": uptime and int(float(uptime.split()[0])),
+        "disk_free": disk.free,
+        "disk_total": disk.total,
+    }
 
 
 async def reachable(host: str, port: int = 443) -> bool:

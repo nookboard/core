@@ -36,6 +36,7 @@ class Board:
         self.boot: str | None = None  # Changes when the server restarts.
         self.paired = True
         self.pairing: str | None = None
+        self._show: dict[str, Any] | None = None  # The last request from the admin page to turn to a page.
         self._raw: bytes | None = None
         self._changes = 0
         self._drawn: Any = None
@@ -48,9 +49,15 @@ class Board:
         if raw is None or raw == self._raw:
             return
         state = json.loads(raw)
+        first = self.pages is None
         self._raw, self.pages, self.loop = raw, state["pages"], state["loop"]
         self.night = Night(**state["night"])
         self.boot, self.paired, self.pairing = state["boot"], state["paired"], state["pairing"]
+        if state["show"] != self._show:
+            self._show = state["show"]
+            # What was there before this display started is an old request.
+            if self._show and not first:
+                self.page = self._show["page"]
         self.page = min(self.page, max(0, len(self.pages) - 1))
         self._changes += 1
 

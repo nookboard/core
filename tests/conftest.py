@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 
 from nookboard.app import create_app, wanted_backends
 from nookboard.config import ConfigStore
-from nookboard.device import DeviceError, Link
+from nookboard.device import Current, DeviceError, Link, Saved, Wifi
 from nookboard.local import HEADER, TOKEN
 from nookboard.plugins import discover
 from nookboard.screen import Screen, ScreenError, ScreenInfo
@@ -51,6 +51,32 @@ class FakeDevice:
     def __init__(self):
         self.calls = []
         self.state = Link.FINE
+        self.on = True
+
+    async def wifi(self):
+        connected = self.on and self.state is not Link.LOST
+        current = connected and Current(
+            ssid="home", connected=True, automatic=True, signal=70, security="WPA2", address="192.168.0.2",
+            gateway="192.168.0.1", dns=["192.168.0.1"], hardware="AA:BB",
+        )
+        return Wifi(on=self.on, current=current or None, saved=[Saved(ssid="home", automatic=True)])
+
+    async def joined(self):
+        return self.on and self.state is not Link.LOST
+
+    async def router_answers(self):
+        return self.state is Link.FINE
+
+    async def switch_wifi(self, on):
+        self.calls.append(("wifi", on))
+        self.on = on
+
+    async def disconnect(self):
+        self.calls.append(("disconnect",))
+        self.state = Link.LOST
+
+    async def set_automatic(self, ssid, on):
+        self.calls.append(("automatic", ssid, on))
 
     async def link(self):
         return self.state

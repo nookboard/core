@@ -130,3 +130,31 @@ def test_refresh_restarts_only_backends_with_network(live, monkeypatch):  # noqa
         assert live.backend("local").task is tasks["local"]
         until(lambda: live.backend().status == "running")
         assert live.count() == 2
+
+
+def test_stays_disconnected_when_someone_wants_that(world):
+    asyncio.run(world.connection.disconnect())
+    assert world.device.calls == [("disconnect",)]
+    assert world.check(20) == []
+    with pytest.raises(DeviceError, match="끊어 두었습니다"):
+        asyncio.run(world.connection.refresh())
+    world.device.state = Link.FINE  # Someone joined a network on the desktop.
+    world.check()
+    world.device.state = Link.DEAD
+    assert len(world.check(3)) == 1
+
+
+def test_joining_again_brings_new_data_and_the_watching_back(world):
+    asyncio.run(world.connection.disconnect())
+    asyncio.run(world.connection.reconnect())
+    assert (world.device.calls[-1], world.fetched) == (("reconnect",), 1)
+    world.device.state = Link.LOST
+    assert len(world.check(3)) == 1
+
+
+def test_a_failed_reconnect_keeps_trying(world):
+    asyncio.run(world.connection.disconnect())
+    world.refuse()
+    with pytest.raises(DeviceError):
+        asyncio.run(world.connection.reconnect())
+    assert len(world.check(3)) == 1

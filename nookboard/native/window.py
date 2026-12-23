@@ -26,8 +26,9 @@ from ..night import Sleep, light  # noqa: E402
 from ..outputs import spi_output  # noqa: E402
 from .board import Board  # noqa: E402
 from .painter import draw_notice, draw_page  # noqa: E402
-from .panels import Panels, request, use_style  # noqa: E402
+from .panels import Panels, request  # noqa: E402
 from .touch import Touch  # noqa: E402
+from .widgets import use_style  # noqa: E402
 
 POLL_SECONDS = 2
 REFRESH_TIMEOUT = 150  # It may have to join the Wi-Fi again first.
@@ -36,9 +37,9 @@ NOTICE_SECONDS = 3
 CALM, ALARM = "#2c3740", "#7a2e2e"
 
 
-def fetch(server: Server) -> bytes | None:
+def fetch(server: Server, page: int, dark: bool) -> bytes | None:
     try:
-        with server.open("display/state") as response:
+        with server.open(f"display/state?page={page}&dark={str(dark).lower()}") as response:
             return response.read()
     except OSError:
         return None
@@ -53,6 +54,8 @@ class Display:
         self.dark: bool | None = None  # Unknown at first: the last run may have left the backlight off.
         self.waking = False  # The touch that lights the screen must not do anything else.
         self.boot: str | None = None
+        self.told = 0, False  # The page and darkness that the server knows.
+        self.news = threading.Event()  # They changed, so do not wait to tell.
         self.unpaired = False  # Nobody can change anything yet, so show how to.
 
         self.notice: tuple[str, str] | None = None  # Text and color.
@@ -87,8 +90,10 @@ class Display:
 
     def poll(self) -> None:
         while True:
-            GLib.idle_add(self.receive, fetch(self.server))
-            time.sleep(POLL_SECONDS)
+            self.news.clear()
+            self.told = self.board.page, bool(self.dark)
+            GLib.idle_add(self.receive, fetch(self.server, *self.told))
+            self.news.wait(POLL_SECONDS)
 
     def receive(self, raw: bytes | None) -> None:
         self.board.receive(raw)
@@ -117,6 +122,8 @@ class Display:
     def refresh(self) -> None:
         # An open panel is in use, and closes by itself.
         self.darken(not self.panels.get_visible() and self.sleep.dark(datetime.now(), time.monotonic()))
+        if self.told != (self.board.page, bool(self.dark)):
+            self.news.set()
         if self.panels.get_visible():
             return  # Closing it draws the board again.
         if self.unpaired and self.area.get_width():

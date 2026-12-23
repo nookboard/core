@@ -4,7 +4,7 @@ import json
 import pytest
 
 from nookboard import device
-from nookboard.device import DeviceControl, DeviceError, Link
+from nookboard.device import DeviceControl, DeviceError, Link, facts
 
 WRONG_PASSWORD = "Error: Connection activation failed: Secrets were required, but not provided."
 
@@ -21,6 +21,7 @@ class FakeNmcli:
         self.devices = "wlan0:wifi:connected\np2p-dev-wlan0:wifi-p2p:disconnected\neth0:ethernet:unavailable\n"
         self.routes = [{"dev": "wlan0", "gateway": "192.168.0.1", "metric": 600}]
         self.ping, self.neighbor = True, "REACHABLE"
+        self.radio = "enabled"
 
     async def __call__(self, command, *args, timeout=0):
         args = [a for a in args if a not in ("-t",)]
@@ -31,6 +32,15 @@ class FakeNmcli:
             return ""
         if command == "ip":
             return json.dumps(self.routes if "route" in args else [{"state": [self.neighbor]}])
+        if args[:2] == ["radio", "wifi"]:
+            if args[2:]:
+                self.radio = {"on": "enabled", "off": "disabled"}[args[2]]
+            return self.radio + "\n"
+        if "device disconnect" in text:
+            self.devices, self.active = self.devices.replace(f"{args[-1]}:wifi:connected", f"{args[-1]}:wifi:disconnected"), None
+            return ""
+        if "device show" in text:
+            return "GENERAL.HWADDR:AA:BB:CC\nIP4.ADDRESS[1]:192.168.0.5/24\nIP4.GATEWAY:192.168.0.1\nIP4.DNS[1]:1.1.1.1\nIP4.DNS[2]:8.8.8.8\n"
         if "DEVICE,TYPE,STATE" in args:
             return self.devices
         if "connection.autoconnect" in args and "show" in args:
@@ -65,6 +75,8 @@ class FakeNmcli:
             self.profiles[uuid]["auto"] = args[-1]
         elif "delete" in args:
             del self.profiles[uuid]
+            if uuid == self.active:
+                self.active = None
         return ""
 
 
@@ -149,12 +161,52 @@ def test_refuses_without_dropping_the_connection(nmcli, ssid, password):
     assert list(nmcli.profiles) == ["u-home"]
 
 
-def test_forgets_only_networks_not_in_use(nmcli):
+def test_forgets_any_saved_network(nmcli):
     nmcli.profiles["u-new"] = {"ssid": "new", "auto": "yes"}
     asyncio.run(DeviceControl().forget("new"))
-    with pytest.raises(DeviceError):
-        asyncio.run(DeviceControl().forget("home"))
     assert list(nmcli.profiles) == ["u-home"]
+    asyncio.run(DeviceControl().forget("home"))  # Also the one in use.
+    assert (nmcli.profiles, nmcli.active) == ({}, None)
+
+
+def test_tells_about_the_current_wifi(nmcli):
+    nmcli.profiles["u-far"] = {"ssid": "far", "auto": "no"}  # Saved, but out of range.
+    wifi = asyncio.run(DeviceControl().wifi())
+    assert wifi.on and [(s.ssid, s.automatic) for s in wifi.saved] == [("far", False), ("home", True)]
+    now = wifi.current
+    assert (now.ssid, now.connected, now.automatic, now.signal, now.security) == ("home", True, True, 70, "WPA2")
+    assert (now.address, now.gateway, now.hardware) == ("192.168.0.5", "192.168.0.1", "AA:BB:CC")
+    assert now.dns == ["1.1.1.1", "8.8.8.8"]
+
+
+def test_leaves_the_wifi_and_switches_it_off(nmcli):
+    control = DeviceControl()
+    assert asyncio.run(control.joined())
+    asyncio.run(control.disconnect())
+    assert not asyncio.run(control.joined())
+    assert asyncio.run(control.wifi()).current is None
+    asyncio.run(control.switch_wifi(False))
+    wifi = asyncio.run(control.wifi())
+    assert not wifi.on and [s.ssid for s in wifi.saved] == ["home"]
+
+
+def test_a_network_can_stop_joining_by_itself(nmcli):
+    asyncio.run(DeviceControl().set_automatic("home", False))
+    assert nmcli.profiles["u-home"]["auto"] == "no"
+    with pytest.raises(DeviceError):
+        asyncio.run(DeviceControl().set_automatic("new", True))
+
+
+def test_facts_survive_a_machine_that_does_not_tell(tmp_path):
+    assert facts(tmp_path)["model"] is None and facts(tmp_path)["disk_total"] > 0
+    for name, text in {
+        "sys/class/thermal/thermal_zone0/temp": "48312\n", "proc/uptime": "3700.12 9000.00\n",
+        "proc/device-tree/model": "Raspberry Pi 4\0",
+    }.items():
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text(text)
+    known = facts(tmp_path)
+    assert (known["model"], known["temperature"], known["uptime"]) == ("Raspberry Pi 4", 48.312, 3700)
 
 
 def link():
@@ -215,9 +267,12 @@ def test_only_the_device_itself_may_use_the_api(board):
     paired = board.phone()
     for client in (paired, board.remote()):
         assert client.get("/api/device/status").status_code == 403
-        assert client.get("/api/device/networks").status_code == 403
-        for action in ("connect", "forget", "refresh", "restart", "reboot", "poweroff"):
+        for name in ("networks", "wifi", "diagnosis", "facts"):
+            assert client.get(f"/api/device/{name}").status_code == 403
+        for action in ("connect", "disconnect", "reconnect", "forget", "refresh", "restart", "reboot", "poweroff"):
             assert client.post(f"/api/device/{action}", json={"ssid": "home"}).status_code == 403
+        for name in ("wifi", "automatic", "display"):
+            assert client.put(f"/api/device/{name}", json={"ssid": "home", "on": False}).status_code == 403
     foreign = board.display.post("/api/device/reboot", headers={"Origin": "http://evil.example"})
     assert foreign.status_code == 403
     assert (board.device.calls, board.restarts) == ([], 0)
@@ -232,3 +287,37 @@ def test_screen_controls_the_device(board):
     assert (board.device.calls, board.restarts) == ([("connect", "a", "b"), ("reboot",), ("poweroff",)], 1)
     failed = board.display.get("/api/device/networks")
     assert (failed.status_code, failed.json()["detail"]) == (503, "no wifi")
+
+
+def test_screen_controls_the_wifi(board):
+    screen = board.display
+    assert screen.get("/api/device/wifi").json()["current"]["ssid"] == "home"
+    assert screen.put("/api/device/automatic", json={"ssid": "home", "on": False}).status_code == 204
+    assert screen.post("/api/device/disconnect").status_code == 204
+    assert screen.get("/api/device/diagnosis").json() == {"on": True, "ssid": None, "router": False, "internet": False}
+    assert screen.post("/api/device/reconnect").status_code == 204
+    assert screen.get("/api/device/diagnosis").json()["router"] is True
+    assert screen.put("/api/device/wifi", json={"on": False}).status_code == 204
+    assert screen.get("/api/device/wifi").json()["current"] is None
+    assert board.device.calls == [("automatic", "home", False), ("disconnect",), ("reconnect",), ("wifi", False)]
+
+
+def test_screen_changes_its_own_settings(board):
+    night = {"enabled": True, "start": "22:30", "end": "06:00"}
+    change = {"loop": False, "night": night}
+    assert board.display.put("/api/device/display", json=change).status_code == 204
+    assert board.display.get("/api/device/status").json()["display"] == change
+    phone = board.phone()
+    assert phone.get("/api/admin/state").json()["night"] == night
+    assert board.display.put("/api/device/display", json=change).status_code == 204
+    assert phone.post("/api/admin/undo").json()["loop"] is True  # The second time changed nothing.
+    wrong = change | {"night": night | {"end": "24:00"}}
+    assert board.display.put("/api/device/display", json=wrong).status_code == 422
+
+
+def test_screen_removes_paired_devices(board):
+    phone = board.phone("old phone")
+    (paired,) = board.display.get("/api/device/status").json()["devices"]
+    assert paired["name"] == "old phone" and "token_hash" not in paired
+    assert board.display.delete(f"/api/device/devices/{paired['id']}").status_code == 204
+    assert phone.get("/api/admin/state").status_code == 401

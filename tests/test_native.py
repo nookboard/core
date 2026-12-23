@@ -90,8 +90,8 @@ def test_wrong_manifests_are_reported(board, change):
     assert "live" in board.phone().get("/api/admin/state").json()["plugin_errors"]
 
 
-def answer(*pages, loop=True):
-    return json.dumps({"boot": "a", "paired": True, "pairing": None, "loop": loop, "night": {}, "pages": pages}).encode()
+def answer(*pages, loop=True, show=None):
+    return json.dumps({"boot": "a", "paired": True, "pairing": None, "loop": loop, "night": {}, "pages": pages, "show": show}).encode()
 
 
 CLOCK = {"view": check_view({"type": "column", "children": [{"type": "text", "time": "HH:mm", "size": 5}]})}
@@ -130,6 +130,21 @@ def test_board_turns_pages():
     assert board.items == pages[0]
     board.receive(answer())
     assert "표시할 위젯이 없습니다" in board.items[0]["message"]
+
+
+def test_the_admin_page_turns_the_board_once():
+    pages = [[{"message": str(i)}] for i in range(3)]
+    old, new = {"id": "a", "page": 2}, {"id": "b", "page": 1}
+    board = Board()
+    board.receive(answer(*pages, show=old))
+    assert board.page == 0  # Asked before this display started.
+    board.receive(answer(*pages, show=new))
+    assert board.page == 1
+    board.turn(1)
+    board.receive(answer(*pages, loop=False, show=new))
+    assert board.page == 2
+    board.receive(answer(pages[0], show={"id": "c", "page": 2}))
+    assert board.items == pages[0]
 
 
 def test_time_zone_of_a_text():

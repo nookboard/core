@@ -130,6 +130,7 @@ async function load() {
 
 function changed() {
   $("save-bar").hidden = !isDirty();
+  showDisplay();
   updatePreview();
 }
 
@@ -164,6 +165,7 @@ function showView() {
   }
   render(); // Settings shared by a plugin's widgets are in two views.
   watchScreen();
+  watchDisplay();
   if (view.dataset.view === "store" && !store) loadStore();
   if (view.dataset.view === "screen") guarded(() => calibrate())();
 }
@@ -662,6 +664,69 @@ function widgetPart(page, index) {
   return part;
 }
 
+// --- The page on the Pi --------------------------------------------------
+
+const DISPLAY_INTERVAL = 1000;
+let display = null; // What the Pi's screen shows, once known.
+let displayTimer;
+let displayRun = 0;
+
+// The Pi only knows the saved pages, so their numbers mean nothing for a draft with others.
+const pagesSaved = () => JSON.stringify([draft.pages, draft.disabled]) === JSON.stringify([state.pages, state.disabled]);
+const pageOnPi = () => (display?.online && display.revision === state.revision && pagesSaved() ? display.page : null);
+
+function whyNotShown() {
+  if (!draft.pages[selected]?.some(isShown)) return "Pi 화면에 나오지 않는 페이지입니다";
+  if (!pagesSaved()) return "저장한 뒤 Pi 화면에 표시할 수 있습니다";
+  if (display && !display.online) return "Pi 화면이 응답하지 않습니다";
+  return "";
+}
+
+// Only the status and the button change, so that edits on the page are kept.
+function showDisplay() {
+  const current = pageOnPi();
+  [...$("page-strip").querySelectorAll(".thumb:not(.add)")].forEach((el, i) => {
+    el.classList.toggle("on-pi", i === current);
+    el.querySelector(".on-pi-label").hidden = i !== current;
+  });
+  const show = $("show-page");
+  if (!show) return;
+  const reason = whyNotShown();
+  const here = selected === current;
+  show.disabled = !display || here || Boolean(reason);
+  $("show-status").textContent = reason || (here ? "지금 Pi 화면에 표시 중입니다" : "")
+    + (display?.dark ? `${here ? ". " : ""}Pi 화면은 꺼져 있습니다` : "");
+}
+
+async function watchDisplay() {
+  clearTimeout(displayTimer);
+  const run = ++displayRun;
+  if (!state || document.hidden || $("admin").hidden || $("page-strip").closest("[data-view]").hidden) return;
+  try {
+    const next = await api("GET", "/api/admin/display");
+    if (run !== displayRun) return;
+    display = next;
+  } catch (error) {
+    if (run !== displayRun) return;
+    if (error.status === 401) return showPairing();
+    display = null;
+  }
+  showDisplay();
+  displayTimer = setTimeout(watchDisplay, DISPLAY_INTERVAL);
+}
+
+document.addEventListener("visibilitychange", watchDisplay);
+
+async function showOnPi() {
+  try {
+    await api("POST", "/api/admin/display", { revision: state.revision, page: selected });
+  } catch (error) {
+    if (error.status === 401) showPairing();
+    toast(error.message);
+  }
+  watchDisplay();
+}
+
 function pageEditor(page, index) {
   const name = pageName(page);
   const remove = () => {
@@ -675,6 +740,8 @@ function pageEditor(page, index) {
     h("div", { className: "row" }, h("h2", { className: "grow", textContent: name }),
       ...(draft.pages.length > 1 ? moveButtons(draft.pages, index, "페이지", (next) => (selected = next)) : []),
       button("삭제", remove, { className: "danger", title: `${name} 페이지 삭제` })),
+    h("div", { className: "row show" }, h("p", { id: "show-status", className: "hint grow", role: "status" }),
+      button("Pi에 표시", showOnPi, { id: "show-page", disabled: true })),
     ...page.map((_, i) => widgetPart(page, i)),
     ...shared.map(([plugin, fields]) =>
       fold(`shared ${plugin.id}`, `${plugin.name} 공통 설정`, fields, state.backends[plugin.id]?.status === "setup")),
@@ -695,6 +762,7 @@ function selectPage(index) {
   selected = index;
   [...$("page-strip").querySelectorAll(".thumb")].forEach((el, i) => el.setAttribute("aria-pressed", i === selected));
   renderEditor();
+  showDisplay();
   showPreviewStatus();
   watchScreen();
 }
@@ -706,7 +774,8 @@ function thumb(page, index) {
   const [width, height] = previewSize();
   frame.style.aspectRatio = `${width} / ${height}`;
   const el = h("button", { type: "button", className: "thumb", onclick: () => selectPage(index) },
-    frame, h("span", { className: "name", textContent: name }));
+    frame, h("span", { className: "name", textContent: name }),
+    h("span", { className: "on-pi-label", textContent: "표시 중", hidden: true }));
   el.setAttribute("aria-label", `${index + 1}페이지 ${name}${note ? `, ${note}` : ""}`);
   el.setAttribute("aria-pressed", index === selected);
   el.onpointerdown = (event) => startDrag(event, el, index);
