@@ -1,5 +1,6 @@
 """First install on Raspberry Pi OS. Runs from stdin with just the system Python."""
 
+import argparse
 import hashlib
 import json
 import os
@@ -9,6 +10,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import urllib.request
 
 RELEASES = "https://github.com/nookboard/core/releases"
@@ -70,16 +72,34 @@ def install(folder):
         core.update()
     except updater.UpdateError as exc:
         sys.exit(str(exc))
-    if first:
-        runtime = Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}"))
-        if (runtime / "wayland-0").is_socket():
-            if subprocess.run(["systemctl", "--user", "start", updater.KIOSK]).returncode == 0:
-                print("Pi 화면에 나타나는 QR 코드로 관리 화면을 여세요.")
-                return
-        print("서버 설치가 끝났습니다. Pi 데스크톱에 다시 로그인하면 화면이 열립니다.")
+    return first
 
 
-def main():
+def raspberry_pi():
+    try:
+        return Path("/proc/device-tree/model").read_bytes().startswith(b"Raspberry Pi ")
+    except OSError:
+        return False
+
+
+def reboot():
+    print("설치가 끝났습니다. 재부팅하면 SSH 연결이 끊기고 자동 로그인 후 Nookboard가 열립니다.", flush=True)
+    try:
+        for seconds in range(10, 0, -1):
+            print(f"\r{seconds:2}초 후 재부팅합니다. 취소하려면 Ctrl+C를 누르세요.", end="", flush=True)
+            time.sleep(1)
+        print(flush=True)
+        subprocess.run(["sudo", "systemctl", "reboot"], check=True)
+    except KeyboardInterrupt:
+        print("\n자동 재부팅을 취소했습니다. 준비되면 sudo reboot를 실행하세요.")
+    except (OSError, subprocess.CalledProcessError):
+        sys.exit("설치는 완료했지만 자동 재부팅에 실패했습니다. 직접 sudo reboot를 실행하세요.")
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Nookboard 설치")
+    parser.add_argument("--no-reboot", action="store_true", help="첫 설치 후 자동 재부팅 생략")
+    args = parser.parse_args(argv)
     if sys.platform != "linux" or sys.version_info < (3, 11) or not hasattr(tarfile, "data_filter"):
         sys.exit("최신 보안 업데이트가 적용된 Raspberry Pi OS와 Python 3.11 이상이 필요합니다.")
     if os.geteuid() == 0:
@@ -87,12 +107,20 @@ def main():
     try:
         if subprocess.run(["systemctl", "--user", "show", "--property=Version"], stdout=subprocess.DEVNULL).returncode:
             sys.exit("사용자 서비스를 시작할 수 없습니다. 데스크톱이나 SSH로 다시 로그인하세요.")
+        automatic = not args.no_reboot and raspberry_pi()
+        if automatic:
+            print("처음 설치하는 경우 설치 완료 10초 뒤 Pi가 자동으로 재부팅됩니다.", flush=True)
         with tempfile.TemporaryDirectory(prefix="nookboard-") as temp:
-            install(Path(temp))
+            first = install(Path(temp))
     except subprocess.CalledProcessError:
         sys.exit("시스템 패키지 설치에 실패했습니다. 위 오류를 확인한 뒤 다시 실행하세요.")
     except (OSError, tarfile.TarError, EOFError) as exc:
         sys.exit(f"설치를 완료하지 못했습니다. {exc}")
+    if first:
+        if automatic:
+            reboot()
+        else:
+            print("설치가 끝났습니다. 데스크톱에 다시 로그인하면 Nookboard가 열립니다.")
 
 
 if __name__ == "__main__":
