@@ -36,28 +36,32 @@ class Look(Theme):
         if tall:  # Below the hills, which are only as high as a usual page.
             ground = [ground, panel(-50, 112, 200, 20, front)]
         stars = shapes("#ffffffcc", *(disc(*star) for star in STARS)) if phase(hour, weather) == "night" else None
-        return page({"stops": [list(stop) for stop in stops]}, stars, ground, parts, anchor=1, tall=tall)
+        view = page({"stops": [list(stop) for stop in stops]}, stars, ground, anchor=1, tall=tall)
+        # Only the hills belong at the bottom of a higher screen. The rest is in the middle, as in the other themes.
+        view["children"] += page(None, *parts, tall=tall)["children"]
+        return view
 
     def _light(self, x, y, radius, color):
         return [shapes("#ffffff2e", disc(x, y, radius * 1.7)), shapes(color or self.accent, disc(x, y, radius))]
 
     def meter(self, share, x, y, w, color=None):
-        """How far the sun has come."""
-        middle, at = y + 3.2, x + 2 + (w - 4) * share
+        """How far the light has come. A sun at its end would look like the handle of a slider."""
+        thick = 2.6
+        middle, start, end = y + 3.2, x + thick / 2, x + w - thick / 2
+        at = start + (end - start) * share
         return [
-            shapes(self.off, stroke([(x + 0.6, middle), (x + w - 0.6, middle)], 1.2)),
-            shapes(color or self.accent, stroke([(x + 0.6, middle), (at, middle)], 1.2)),
-            self._light(at, middle, 2.2, color),
+            shapes(self.off, stroke([(start, middle), (end, middle)], thick)),
+            shapes(color or self.accent, stroke([(start, middle), (at, middle)], thick)),
         ]
 
     def span(self, first, last, x, y, h, now=False):
-        """The sun rises from the lowest temperature to the highest."""
-        top, high = y + 2.5, h - 4
-        up, low = ((x, top + share * high) for share in (first, last))
-        color = None if now else self.ink
+        """Light from the lowest temperature to the highest."""
+        thick = 2.6
+        top, high = y + thick / 2, h - thick
+        ends = [(x, top + share * high) for share in (first, last)]
         return [
-            shapes(self.off, stroke([(x, top), (x, top + high)], 1.2)), shapes(color or self.accent, stroke([up, low], 1.2)),
-            self._light(*up, 2.1 if now else 1.5, color),
+            shapes(self.off, stroke([(x, top), (x, top + high)], thick)),
+            shapes(self.accent if now else self.ink, stroke(ends, thick)),
         ]
 
     def row(self, x, y, w, h, hot, cuts=()):

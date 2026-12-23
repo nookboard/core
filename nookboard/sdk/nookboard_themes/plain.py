@@ -1,4 +1,4 @@
-"""A thin line for what there is, and one amber dot for where it stands."""
+"""A thin line for what there is, and an amber dot for where it stands."""
 
 from nookboard_scene import disc, put, ring, shapes, stroke
 from nookboard_weather import icon
@@ -14,20 +14,24 @@ class Look(Theme):
     heavier, numbers = -100, 300
 
     def meter(self, share, x, y, w, color=None):
-        middle, at = y + 3, x + 1.5 + (w - 3) * share
+        """The dot is as thick as the line. A larger one would look like the handle of a slider."""
+        thick = 1.8
+        middle, start = y + 3, x + thick / 2
+        at = start + (w - thick) * share
         return [
-            shapes(self.off, stroke([(x + 0.4, middle), (x + w - 0.4, middle)], 0.7)),
-            shapes(color or self.ink, stroke([(x + 0.4, middle), (at, middle)], 0.9)),
-            shapes(color or self.accent, disc(at, middle, 1.6)),
+            shapes(self.off, stroke([(start, middle), (x + w - thick / 2, middle)], 0.7)),
+            shapes(color or self.ink, stroke([(start, middle), (at, middle)], thick)),
+            shapes(color or self.accent, disc(at, middle, thick / 2)),
         ]
 
     def span(self, first, last, x, y, h, now=False):
         """The dot is the highest temperature of today."""
-        top, high = y + 1.6, h - 3.2
+        thick = 1.8
+        top, high = y + thick / 2, h - thick
         ends = [(x, top + share * high) for share in (first, last)]
         return [
-            shapes(self.off, stroke([(x, top), (x, top + high)], 0.7)), shapes(self.ink, stroke(ends, 0.9)),
-            shapes(self.accent if now else self.ink, disc(*ends[0], 1.6 if now else 1)),
+            shapes(self.off, stroke([(x, top), (x, top + high)], 0.7)), shapes(self.ink, stroke(ends, thick)),
+            shapes(self.accent, disc(*ends[0], thick / 2)) if now else None,
         ]
 
     def row(self, x, y, w, h, hot, cuts=()):

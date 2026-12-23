@@ -5,12 +5,12 @@ from nookboard_scene import BOARD, CREAM, FLAP, YELLOW, flap, panel
 from .base import Theme
 
 TILES = 10
+NARROW = {".": 0.45, ",": 0.45, "°": 0.76, "-": 0.7}
 
 
 class Look(Theme):
     font = "tech"
     bg, ink, quiet, accent, on, off, alarm = BOARD, CREAM, "#c9c2b0", YELLOW, "#1a1815", "#34342f", "#ff8f7a"
-    route = YELLOW
     wet = "#b9d4ff"
     sunday, saturday = "#ff8f7a", "#b9d4ff"
     clouds, sun, drops = CREAM, YELLOW, "#b9d4ff"
@@ -20,12 +20,15 @@ class Look(Theme):
         """A flap for every sign, or for each part of the time."""
         parts = [value] if clock else list(value)
         gap = 1.2
-        wide = min((w - gap * (len(parts) - 1)) / len(parts), h * (1.5 if clock else 0.95))
+        # Signs get narrower flaps, so that the digits can be larger.
+        shares = [NARROW.get(part, 1) for part in parts]
+        wide = min((w - gap * (len(parts) - 1)) / sum(shares), h * (1.5 if clock else 0.95))
         size = min(h * 0.92, wide * (0.75 if clock else 1.4))
-        return [
-            flap(part, size, x + i * (wide + gap), y, wide, h, self.accent if part == "°" else color or self.ink, clock, font)
-            for i, part in enumerate(parts)
-        ]
+        flaps = []
+        for part, share in zip(parts, shares):
+            flaps.append(flap(part, size, x, y, wide * share, h, color or self.ink, clock, font))
+            x += wide * share + gap
+        return flaps
 
     def _tiles(self, places, lit, color):
         """Small flaps, of which some show their colored side."""

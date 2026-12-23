@@ -20,14 +20,15 @@ class Look(Theme):
         columns = 11 if clock else dot_width(value)
         pitch = min(w / columns, h / 7)
         wide = columns * pitch
-        mark = shapes(RED, ring(x + wide + 4.2, y + 3, 2.3, 1.65)) if degrees else None
+        y += (h - 7 * pitch) / 2
+        mark = shapes(color, ring(x + wide + 4.2, y + 3, 2.3, 1.65)) if degrees else None
         return [dot_number(value, wide, x, y, color, clock), mark]
 
     def meter(self, share, x, y, w, color=None):
-        """Two rows of dots. The first one is always on."""
+        """Two rows of dots, lit column by column so that the length is the share. The first one is always on."""
         gaps = round((w - 3) / 3.85)
         step = (w - 3) / gaps
-        points = [(x + 1.5 + i * step, y + 1.5 + j * step) for j in range(2) for i in range(gaps + 1)]
+        points = [(x + 1.5 + i * step, y + 1.5 + j * step) for i in range(gaps + 1) for j in range(2)]
         count = max(1, round(share * len(points)))
         return [shapes(shade, *discs(some, 1.5))
                 for shade, some in ((UNLIT, points[count:]), (color or self.ink, points[:count])) if some]

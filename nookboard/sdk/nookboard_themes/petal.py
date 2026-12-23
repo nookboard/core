@@ -1,6 +1,6 @@
 """Things bloom: as many flowers as there is of something, and the biggest one holds the number."""
 
-from nookboard_scene import cookie, panel, shapes, words
+from nookboard_scene import blossom, cookie, panel, shapes, words
 
 from .base import ABOVE, CAP, Theme, digits_wide
 
@@ -17,12 +17,23 @@ class Look(Theme):
         """On a flower that is a little larger than its place."""
         if clock:
             return super().number(value, x, y, w, h, color, clock, font)
-        radius = min(h * 0.62, w * 0.47)
+        if digits_wide(value) > 1.7:
+            return self._wide_number(value, x, y, w, h, color, font)
+        radius = min(h * 0.57, w * 0.47)
         cx, cy = x + radius, y + h / 2
-        size = min(radius, radius * 1.5 / digits_wide(value))
+        size = min(radius, radius * 1.36 / digits_wide(value))
         sign = words(value, size, cx - 50 + (size * 0.08 if value.endswith("°") else 0), cy - size * (ABOVE + CAP / 2),
                      self.on, self.numbers, font, spacing=-0.04, w=100, align="center")
         return [shapes(color or self.ink, *cookie(cx, cy, radius, 9)), sign]
+
+    def _wide_number(self, value, x, y, w, h, color, font):
+        """Longer numbers would be tiny on a round flower."""
+        long = digits_wide(value, 0.63)
+        size = min(h * 0.72, (w - h * 0.36) / long)
+        wide = min(w, max(h * 1.15, size * long + h * 0.5))
+        sign = words(value, size, x + wide / 2 - 50, y + h / 2 - size * (ABOVE + CAP / 2), self.on, self.numbers, font,
+                     spacing=-0.04, w=100, align="center")
+        return [shapes(color or self.ink, *blossom(x, y, wide, h)), sign]
 
     def _flowers(self, places, radius, lit, color):
         groups = ((self.off, [one for i, one in enumerate(places) if i not in lit]),

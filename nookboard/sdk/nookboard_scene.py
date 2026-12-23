@@ -137,6 +137,38 @@ def flower(x, y, radius):
     return [disc(x, y, radius * 0.4), *discs(petals, radius * 0.52)]
 
 
+def crescent(x, y, radius):
+    """Discs along an arc, thickest in the middle. A full moon in one color could be a sun."""
+    steps, thick = 48, radius * 0.36
+    parts = []
+    for i in range(2, steps - 1):  # The first and the last would be apart from the others.
+        share = i / steps
+        size = thick * math.sin(math.pi * share)
+        parts.append(disc(*around(x, y, radius - size, math.tau * (0.36 + 0.62 * share)), size))
+    return parts
+
+
+def blossom(x, y, w, h):
+    """A flower that is wider than it is high, with its upper left corner here."""
+    petal = h * 0.13
+    radius, straight = h / 2 - petal, w - h
+    length = 2 * straight + math.tau * radius
+    count = round(length / (petal * 1.7))
+    left, middle = x + h / 2, y + h / 2
+    edge = []
+    for i in range(count):
+        at = i * length / count
+        if at < straight:
+            edge.append((left + at, middle - radius))
+        elif (at := at - straight) < math.pi * radius:
+            edge.append(around(left + straight, middle, radius, at / radius))
+        elif (at := at - math.pi * radius) < straight:
+            edge.append((left + straight - at, middle + radius))
+        else:
+            edge.append(around(left, middle, radius, math.pi + (at - straight) / radius))
+    return [stroke([(left, middle), (left + straight, middle)], 2 * radius + petal * 0.6), *discs(edge, petal)]
+
+
 def cloud(x, y, k):
     """About 20k wide, with its middle here."""
     x -= 7.5 * k
@@ -194,8 +226,7 @@ def picture(what, x, y, k, white="#fff", sun="#ffd45c", drops="#8fd0ff"):
         rays = [stroke([around(x, y, r * k, i * math.tau / 8) for r in (7.6, 9.6)], 1.7 * k) for i in range(8)]
         return shapes(sun, disc(x, y, 5.2 * k), *rays)
     if what == "moon":
-        return shapes(sun, disc(x, y, 6.5 * k)) + shapes("#0000001f", disc(x - 2 * k, y - k, 1.6 * k),
-                                                         disc(x + 2.2 * k, y + 2 * k, 1.1 * k))
+        return shapes(sun, *crescent(x, y, 7.5 * k))
     if what == "partly":
         return shapes(sun, disc(x + 5 * k, y - 4.5 * k, 5 * k)) + shapes(white, *cloud(x - 1.5 * k, y + 4 * k, 0.85 * k))
     if what == "cloud":
@@ -265,6 +296,7 @@ SIGNS = GLYPHS | {
     "-": "000 000 000 111 000 000 000",
     "–": "00000 00000 00000 11111 00000 00000 00000",
     ".": "0 0 0 0 0 0 1",
+    ",": "00 00 00 00 01 01 10",
 }
 _CLOUD = "0001110000 0011111100 0111111110 1111111111 0111111110 "
 _PICTURES = {
@@ -298,9 +330,10 @@ def dot_picture(what, x, y, pitch):
         for i, dot in enumerate(line):
             if dot != "0":
                 lit[dot].append((x + (i + 0.5) * pitch, y + (j + 0.5) * pitch))
-    first = RED if what in ("sun", "moon") else "#fff"
+    first = RED if what == "sun" else "#fff"
+    second = DIM if what in ("rain", "snow", "fog") else RED
     return [
-        shapes(color, *discs(points, pitch * 0.42)) for color, points in ((first, lit["1"]), (RED, lit["2"])) if points
+        shapes(color, *discs(points, pitch * 0.42)) for color, points in ((first, lit["1"]), (second, lit["2"])) if points
     ]
 
 
