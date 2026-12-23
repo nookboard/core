@@ -80,6 +80,13 @@ Pi 화면은 2초마다 `/api/display/state`를 읽습니다. 온도나 일정�
 미리보기는 저장하지 않은 설정을 보여 주어야 하므로, 저장된 설정과 다른 플러그인만 따로 한 번 더 실행합니다(`nookboard/preview.py`).
 비밀값은 저장된 것을 쓰고, 30초 동안 요청이 없으면 끝냅니다.
 
+## 선택지 찾기
+
+설정의 `choices`가 `.py` 파일이면 관리 화면이 검색창을 그리거나 누를 때 코어가 그 프로그램을 한 번 실행합니다(`find_choices()`).
+실행 중인 백엔드에 묻지 않는 이유는, 백엔드는 위젯이 화면에 있고 설정이 모두 맞아야 실행되는데 선택지는 그 전에 필요하기 때문입니다.
+한 줄에 선택지 하나를 받으므로 엔티티가 수천 개여도 한 줄의 제한 64KB에 걸리지 않습니다.
+비밀값은 백엔드와 마찬가지로 stdin으로만 넘깁니다. 관리 화면은 찾은 선택지만 받습니다.
+
 ## 비밀값
 
 - `~/.config/nookboard/secrets.json`에 `write_private`로 저장합니다(권한 `0600`). 암호화하지는 않습니다. 키도 같은 SD 카드에 있어야 해서 실익이 없습니다.
@@ -92,6 +99,7 @@ Pi 화면은 2초마다 `/api/display/state`를 읽습니다. 온도나 일정�
 |---|---|
 | `PUT /api/admin/plugins/{id}/secrets/{name}` | 저장하고 `reconcile()` |
 | `DELETE /api/admin/plugins/{id}/secrets/{name}` | 삭제하고 `reconcile()` |
+| `POST /api/admin/plugins/{id}/choices/{name}` | 저장된 비밀값으로 선택지를 찾아, 찾은 선택지만 반환 |
 | `GET /api/admin/state` | `secrets`에 저장된 이름만, `backends`에 상태와 오류만 추가 |
 
 **남는 위험:** 백엔드가 비밀값을 stderr나 `view`, `error`로 직접 내보내면 코어가 막지 못합니다. 관리 화면은 HTTP라서 비밀값을 입력할 때 내부망에 평문으로 지나갑니다. 입력란 옆에 이 사실을 표시합니다.

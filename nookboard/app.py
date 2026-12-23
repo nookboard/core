@@ -21,7 +21,7 @@ from pydantic import BaseModel, Field
 
 from . import __version__
 from .access import CODE_LIFETIME, Devices, Pairing, is_lan, is_local_name, is_loopback, lan_address, screen_token
-from .backends import Backend, Backends, Launch
+from .backends import Backend, Backends, Choice, ChoicesError, Launch, find_choices
 from .calibration import Calibration, CalibrationError
 from .config import Config, ConfigStore, Placement
 from .connection import Connection
@@ -30,7 +30,7 @@ from .install import MAX_UPLOAD, InstallError, back, install, installed, previou
 from .local import HEADER, TOKEN
 from .native.board import EMPTY
 from .night import Night
-from .plugins import Registry, discover
+from .plugins import Plugin, Registry, discover
 from .preview import PictureError, Preview
 from .screen import Screen, ScreenControl, ScreenError
 from .store import STORE_URL, Store, StoreError
@@ -73,6 +73,10 @@ class DisplaySettings(BaseModel):
 
 class SecretValue(BaseModel):
     value: str = Field(min_length=1, max_length=8192)
+
+
+class ChoicesRequest(BaseModel):
+    settings: dict[str, Any]  # Those that all widgets of the plugin share, maybe not saved yet.
 
 
 class Draft(BaseModel):
@@ -157,6 +161,24 @@ def settings_errors(draft: Draft, registry: Registry) -> list[str]:
     return errors
 
 
+def plugin_secrets(plugin: Plugin, vault: Vault) -> tuple[dict[str, str], list[str]]:
+    """The stored secrets that a plugin asks for now, and what to say about those that are missing."""
+    wanted = plugin.manifest.secrets  # An older version may have used others.
+    stored = {name: value for name, value in vault.values(plugin.manifest.id).items() if name in wanted}
+    missing = [
+        f"비밀값이 필요합니다: {info.title}" for name, info in wanted.items() if info.required and name not in stored
+    ]
+    return stored, missing
+
+
+def plugin_launch(plugin: Plugin, entry: str, start: dict[str, Any], views: int = 0) -> Launch:
+    permissions = plugin.manifest.permissions
+    return Launch(
+        plugin.path.resolve() / "backend", entry, permissions.network, permissions.system, json.dumps(start),
+        plugin.loaded, views,
+    )
+
+
 def wanted_backends(config: Config, registry: Registry, vault: Vault) -> dict[str, Launch | str]:
     """The backends of all widgets on the display: how to run each, or what is wrong with its settings."""
     placed: dict[str, list[Placement]] = {}
@@ -175,12 +197,8 @@ def wanted_backends(config: Config, registry: Registry, vault: Vault) -> dict[st
         # Saved settings were valid, but an update may have changed what the plugin expects.
         values = {plugin_id: config.plugin_settings.get(plugin_id, {})}
         errors = settings_errors(Draft(pages=[items], disabled=[], plugin_settings=values), registry)
-        # Only what the plugin asks for now: an older version may have used others.
-        secrets = {name: value for name, value in vault.values(plugin_id).items() if name in manifest.secrets}
-        errors += [
-            f"비밀값이 필요합니다: {info.title}"
-            for name, info in manifest.secrets.items() if info.required and name not in secrets
-        ]
+        secrets, missing = plugin_secrets(plugin, vault)
+        errors += missing
         if errors:
             wanted[plugin_id] = "\n".join(errors)
             continue
@@ -196,11 +214,7 @@ def wanted_backends(config: Config, registry: Registry, vault: Vault) -> dict[st
                 for i, count in zip(items, columns[plugin_id])
             ],
         }
-        folder = plugin.path.resolve() / "backend"
-        wanted[plugin_id] = Launch(
-            folder, manifest.backend.entry, manifest.permissions.network, manifest.permissions.system,
-            json.dumps(start), plugin.loaded, views=len(items),
-        )
+        wanted[plugin_id] = plugin_launch(plugin, manifest.backend.entry, start, len(items))
     return wanted
 
 
@@ -585,9 +599,24 @@ def create_app(
     async def choices(plugin_id: str, name: str):
         """What a setting with a search can be. Only files that the manifest names."""
         plugin = registry.plugins.get(plugin_id)
-        if plugin is None or name not in plugin.manifest.choices:
+        if plugin is None or name not in plugin.manifest.choices or name.endswith(".py"):
             raise HTTPException(404, "선택지가 없습니다")
         return FileResponse(plugin.path / name, media_type="application/json")
+
+    @app.post("/api/admin/plugins/{plugin_id}/choices/{name}")
+    async def fresh_choices(plugin_id: str, name: str, body: ChoicesRequest) -> list[Choice]:
+        """What a setting with a search can be right now, found by a program of the plugin."""
+        plugin = registry.plugins.get(plugin_id)
+        if plugin is None or name not in plugin.manifest.choices or not name.endswith(".py"):
+            raise HTTPException(404, "선택지가 없습니다")
+        stored, missing = plugin_secrets(plugin, vault)
+        if errors := plugin.manifest.errors(body.settings) + missing:
+            raise HTTPException(422, "\n".join(errors))
+        start = {"type": "choices", "settings": plugin.manifest.defaults() | body.settings, "secrets": stored}
+        try:
+            return await find_choices(plugin_id, plugin_launch(plugin, name, start))
+        except ChoicesError as exc:
+            raise HTTPException(502, str(exc)) from None
 
     @app.put("/api/admin/config")
     async def save_config(body: ConfigUpdate, request: Request):

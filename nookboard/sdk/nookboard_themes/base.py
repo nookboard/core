@@ -11,7 +11,7 @@ ABOVE = 0.14  # how much is empty above it, as parts of the size of the text.
 
 def digits_wide(value, digit=0.6):
     """How many times its size a number or a time format is wide. Every digit has the same width."""
-    return sum({":": 0.25, "-": 0.45, "–": 0.65, "°": 0.4}.get(char, digit) for char in value)
+    return sum({":": 0.25, ".": 0.25, "-": 0.45, "–": 0.65, "°": 0.4}.get(char, digit) for char in value)
 
 
 class Theme:

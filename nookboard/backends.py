@@ -8,6 +8,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from pydantic import BaseModel, ConfigDict, ValidationError
+
 from .views import check_view
 
 log = logging.getLogger(__name__)
@@ -21,6 +23,9 @@ FIRST_RETRY = 1
 LAST_RETRY = 300
 # A backend that ran this long was working, so its next failure is treated as a new one.
 STABLE_AFTER = 60
+# For programs that find the choices of a setting. Someone is waiting for these.
+CHOICES_TIMEOUT = 15
+MAX_CHOICES = 10_000
 
 TMP_SIZE = 16 * 2**20
 # What Python needs to resolve names, check certificates and know the time zone.
@@ -64,6 +69,21 @@ def sandbox(launch: Launch) -> list[str]:
 async def _discard(stream: asyncio.StreamReader) -> None:
     while await stream.read(MAX_LINE):
         pass
+
+
+def _log_line(plugin_id: str, line: bytes) -> None:
+    log.warning("backend %s: %s", plugin_id, line.decode(errors="replace").rstrip()[:MAX_LOGGED])
+
+
+async def _log_lines(plugin_id: str, stream: asyncio.StreamReader) -> None:
+    while True:
+        try:
+            line = await stream.readline()
+        except ValueError:
+            continue  # Too long to keep; the stream has already dropped it.
+        if not line:
+            return
+        _log_line(plugin_id, line)
 
 
 async def _stop(process: asyncio.subprocess.Process) -> None:
@@ -140,7 +160,7 @@ class Backend:
             return "bubblewrap이 필요합니다. Pi에서 sudo apt install bubblewrap을 실행하세요"
         except OSError as exc:
             return f"백엔드를 실행할 수 없습니다: {exc}"
-        errors = asyncio.create_task(self._log_errors(process.stderr))
+        errors = asyncio.create_task(_log_lines(self.id, process.stderr))
         try:
             process.stdin.write(launch.start.encode() + b"\n")
             problem = await self._listen(process.stdout, launch)
@@ -172,7 +192,7 @@ class Backend:
             case {"type": "error", "message": str(text)}:
                 self._change("error", text)
             case _:
-                self._log(line)
+                _log_line(self.id, line)
 
     def _show(self, index: int, view: Any, launch: Launch) -> None:
         """Keep a view if it is valid. Otherwise the last valid one stays."""
@@ -187,18 +207,73 @@ class Backend:
             self.views[index] = checked
             self._change("running")
 
-    async def _log_errors(self, stream: asyncio.StreamReader) -> None:
-        while True:
-            try:
-                line = await stream.readline()
-            except ValueError:
-                continue  # Too long to keep; the stream has already dropped it.
-            if not line:
-                return
-            self._log(line)
 
-    def _log(self, line: bytes) -> None:
-        log.warning("backend %s: %s", self.id, line.decode(errors="replace").rstrip()[:MAX_LOGGED])
+class ChoicesError(Exception):
+    pass
+
+
+class Choice(BaseModel):
+    """One line of a program that finds choices, and the same as an entry of a .json file with choices."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    const: str
+    title: str
+    description: str = ""
+
+
+async def find_choices(plugin_id: str, launch: Launch) -> list[Choice]:
+    """Run a program of a plugin once, in the same sandbox as its backend, and return the choices it prints."""
+    try:
+        process = await asyncio.create_subprocess_exec(
+            *sandbox(launch), limit=MAX_LINE, stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+        )
+    except OSError as exc:
+        log.warning("choices of %s: %s", plugin_id, exc)
+        raise ChoicesError("선택지를 찾는 프로그램을 실행할 수 없습니다") from None
+    errors = asyncio.create_task(_log_lines(plugin_id, process.stderr))
+    try:
+        async with asyncio.timeout(CHOICES_TIMEOUT):
+            process.stdin.write(launch.start.encode() + b"\n")
+            found = await _read_choices(plugin_id, process.stdout)
+            code = await process.wait()
+    except TimeoutError:
+        raise ChoicesError("선택지를 찾는 데 너무 오래 걸립니다") from None
+    finally:  # Also when the server stops in the middle of this.
+        await _stop(process)
+        await errors
+    if code:  # A part of the choices would look like all of them.
+        raise ChoicesError("선택지를 찾지 못했습니다. 서버 로그를 확인하세요")
+    return found
+
+
+async def _read_choices(plugin_id: str, stream: asyncio.StreamReader) -> list[Choice]:
+    found = []
+    while True:
+        try:
+            line = await stream.readline()
+        except ValueError:
+            raise ChoicesError(f"선택지 하나가 {MAX_LINE // 2**10}KB보다 깁니다") from None
+        if not line:
+            return found
+        try:
+            message = json.loads(line)
+            json.dumps(message, ensure_ascii=False, allow_nan=False).encode()
+        except (ValueError, RecursionError):
+            message = None
+        match message:
+            case {"type": "choice", **rest}:
+                try:
+                    found.append(Choice(**rest))
+                except (ValidationError, TypeError):
+                    raise ChoicesError("선택지의 형식이 잘못되었습니다") from None
+                if len(found) > MAX_CHOICES:
+                    raise ChoicesError(f"선택지가 {MAX_CHOICES}개보다 많습니다")
+            case {"type": "error", "message": str(text)}:
+                raise ChoicesError(text)
+            case _:
+                _log_line(plugin_id, line)
 
 
 class Backends:

@@ -38,11 +38,14 @@ def with_offered(schema: dict[str, Any]) -> dict[str, Any]:
 
 
 def check_choices(schema: dict[str, Any]) -> None:
-    """A {"format": "search"} setting names the file with its choices, which would be too long for the manifest."""
+    """A {"format": "search"} setting names the file with its choices, which would be too long for the manifest.
+
+    A .json file lists them. A .py file in the backend's folder finds them, for choices that differ in every home.
+    """
     for key, spec in schema.get("properties", {}).items():
         if isinstance(spec, dict) and spec.get("format") == "search":
-            if spec.get("type") != "string" or not re.fullmatch(r"[A-Za-z0-9_-]+\.json", str(spec.get("choices"))):
-                raise ValueError(f"setting {key!r} needs the type string, and a .json file as choices")
+            if spec.get("type") != "string" or not re.fullmatch(r"[A-Za-z0-9_-]+\.(json|py)", str(spec.get("choices"))):
+                raise ValueError(f"setting {key!r} needs the type string, and a .json or .py file as choices")
 
 
 class Configurable(BaseModel):
@@ -181,7 +184,8 @@ def read_manifest(data: bytes) -> Manifest:
 
 def load(folder: Path) -> Manifest:
     manifest = read_manifest((folder / "manifest.json").read_bytes())
-    for name in (manifest.entry, *sorted(manifest.choices)):
+    programs = {f"backend/{name}" if name.endswith(".py") else name for name in manifest.choices}
+    for name in (manifest.entry, *sorted(programs)):
         if not (folder / name).is_file():
             raise ValueError(f"missing {name}")
     return manifest

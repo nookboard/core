@@ -440,17 +440,30 @@ function fold(key, title, children, open = false) {
 // --- Settings with a search ----------------------------------------------
 
 const MAX_FOUND = 50;
+const FRESH = 60_000;
 const choiceFiles = new Map(); // Long lists, loaded once for each version of a plugin.
 
+/** Whether a program of the plugin finds the choices. They depend on its settings and secrets, and can change. */
+const isProgram = (file) => file.endsWith(".py");
+
 function loadChoices(plugin, file) {
-  const key = `${plugin.id} ${plugin.version} ${file}`;
+  let key = `${plugin.id} ${plugin.version} ${file}`;
+  const settings = draft.plugin_settings[plugin.id] ?? {};
+  if (isProgram(file)) key += ` ${JSON.stringify(settings)}`;
   if (!choiceFiles.has(key)) {
     const path = `/api/admin/plugins/${encodeURIComponent(plugin.id)}/choices/${encodeURIComponent(file)}`;
-    const loading = api("GET", path).then((all) => all.map((one) => ({ ...one, text: searchable(Object.values(one).join(" ")) })));
+    const request = isProgram(file) ? api("POST", path, { settings }) : api("GET", path);
+    const loading = request.then((all) => all.map((one) => ({ ...one, text: searchable(Object.values(one).join(" ")) })));
     loading.catch(() => choiceFiles.delete(key)); // Try again next time.
     choiceFiles.set(key, loading);
+    if (isProgram(file)) setTimeout(() => choiceFiles.get(key) === loading && choiceFiles.delete(key), FRESH);
   }
   return choiceFiles.get(key);
+}
+
+/** After a secret changed, a program may find other choices. */
+function forgetChoices(plugin) {
+  for (const key of choiceFiles.keys()) if (key.startsWith(`${plugin.id} `)) choiceFiles.delete(key);
 }
 
 const searchable = (text) => text.toLowerCase().replace(/\s+/g, "");
@@ -481,6 +494,8 @@ function searchField(label, spec, value, plugin, set) {
   if (spec.maxLength !== undefined) input.maxLength = Math.max(spec.maxLength, 40); // Names may be longer than values.
   let all = [];
   let active = -1;
+  let shown = ""; // What the field says without a search.
+  let latest; // The request whose answer counts.
 
   const say = (el, text) => {
     el.textContent = text;
@@ -501,7 +516,7 @@ function searchField(label, spec, value, plugin, set) {
   };
   const showChosen = () => {
     const one = all.find((other) => other.const === value);
-    input.value = one?.title ?? value;
+    input.value = shown = one?.title ?? value;
     say(chosen, one?.description ?? "");
   };
   const pick = (next) => {
@@ -537,10 +552,33 @@ function searchField(label, spec, value, plugin, set) {
     else say(status, found.length > MAX_FOUND ? `${found.length}개 중 ${MAX_FOUND}개만 보입니다. 더 자세히 입력하세요` : `${found.length}개`);
   };
 
+  const load = async () => {
+    const loading = latest = loadChoices(plugin, spec.choices);
+    let problem = "";
+    try {
+      const loaded = await loading;
+      if (loading !== latest) return;
+      all = loaded;
+    } catch (error) {
+      if (loading !== latest) return;
+      problem = `${isProgram(spec.choices) ? error.message : "검색 목록을 불러오지 못했습니다"}. 값을 직접 입력할 수 있습니다`;
+    }
+    const focused = document.activeElement === input;
+    if (focused && input.value !== shown) search();
+    else {
+      showChosen();
+      if (focused) input.select();
+    }
+    if (problem) say(chosen, problem);
+  };
+
   close();
-  input.value = value;
+  input.value = shown = value;
   input.oninput = search;
-  input.onfocus = () => input.select();
+  input.onfocus = () => {
+    input.select();
+    if (isProgram(spec.choices)) load(); // The address or the token may be another one by now.
+  };
   input.onblur = () => {
     if (!input.value.trim() && value) pick("");
     else showChosen();
@@ -560,11 +598,7 @@ function searchField(label, spec, value, plugin, set) {
     } else return;
     event.preventDefault();
   };
-  loadChoices(plugin, spec.choices).then((loaded) => {
-    all = loaded;
-    if (document.activeElement === input) search();
-    else showChosen();
-  }).catch(() => say(chosen, "검색 목록을 불러오지 못했습니다. 값을 직접 입력할 수 있습니다"));
+  load();
 
   const wrapper = h("div", { className: "field" }, h("label", { htmlFor: id, textContent: label }), input, status, list, chosen);
   return spec.description ? h("div", {}, wrapper, h("p", { className: "hint", textContent: spec.description })) : wrapper;
@@ -1088,6 +1122,7 @@ function secretField(plugin, name, spec) {
   const update = (saved) => {
     const others = (state.secrets[plugin.id] ?? []).filter((other) => other !== name);
     state.secrets[plugin.id] = saved ? [...others, name] : others;
+    forgetChoices(plugin);
     draw();
     watchBackends();
   };
