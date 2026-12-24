@@ -1,0 +1,11 @@
+[package]
+name = "nookboard-view"
+description = "What a plugin may put on the screen, and the check that it is well formed"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
