@@ -261,10 +261,3 @@ def test_check_command_tells_whether_the_settings_are_readable(tmp_path, name):
     done = subprocess.run(command, capture_output=True, text=True, env=os.environ)
     assert (done.stdout.strip() == __version__) == (done.returncode == 0) == (name is None)
     assert name != "secrets.json" or "a secret" not in done.stderr
-
-
-def test_health_tells_when_the_display_has_its_pages(board):
-    assert board.display.get("/api/device/health").json() == {"version": __version__, "display": False}
-    board.pages()
-    assert board.display.get("/api/device/health").json()["display"]
-    assert board.phone().get("/api/device/health").status_code == 403

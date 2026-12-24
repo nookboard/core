@@ -17,7 +17,7 @@ TIME = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
 class Night:
     """The hours when the screen is dark. The same start and end mean never.
 
-    Not a pydantic model: the display runs on the system's Python, which does not have pydantic.
+    crates/nookboard-server/src/config.rs has the same for the server.
     """
 
     enabled: bool = True

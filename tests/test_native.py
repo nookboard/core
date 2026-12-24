@@ -1,93 +1,24 @@
 import json
 import os
-import shutil
 import subprocess
+import sys
 from datetime import datetime
 from pathlib import Path
 
 import pytest
-from conftest import add_plugin
-from test_backends import SAY, live, until  # noqa: F401
 
 from nookboard.native.board import Board, times
-from nookboard.views import check_view
 
 CORE = Path(__file__).parent.parent
 FONTS = Path.home() / ".local/share/nookboard/fonts"
-WAIT = "sys.stdin.read()\n"
 
 
-def add_view_plugin(root, name, code, **overrides):
-    settings = {"type": "object", "properties": {"label": {"type": "string", "default": "x"}}}
-    add_plugin(root, name, code, **{"widgets": [{"id": "main", "name": "Main", "settings": settings}]} | overrides)
-
-
-def placed(label, plugin="live"):
-    return {"plugin": plugin, "widget": "main", "settings": {"label": label}}
-
-
-def native(live):  # noqa: F811
-    return live.board.display.get("/api/display/state").json()["pages"]
-
-
-def values(live):  # noqa: F811
-    return [[item["view"]["value"] if "view" in item else None for item in page] for page in native(live)]
-
-
-needs_bwrap = pytest.mark.skipif(not shutil.which("bwrap"), reason="needs bubblewrap")
-
-
-@needs_bwrap
-def test_each_widget_gets_its_own_view(live):  # noqa: F811
-    code = SAY + "for i, w in enumerate(start['widgets']): show(i, text(w['settings']['label']))\n" + WAIT
-    add_view_plugin(live.board.plugins, "live", code)
-    with live:
-        until(lambda: values(live) == [["x"]])
-        live.save(pages=[[placed("a"), placed("b")], [placed("", "gone")], [placed("c")]])
-        until(lambda: values(live) == [["a", "b"], [None], ["c"]])
-        live.save(pages=[[placed("c")], [placed("a")]])
-        assert None in sum(values(live), []) or values(live) == [["c"], ["a"]]  # Never in the wrong place.
-        until(lambda: values(live) == [["c"], ["a"]])
-        live.save(disabled=["live"])
-        assert native(live) == []
-
-
-@needs_bwrap
-def test_a_bad_view_keeps_the_last_good_one(live):  # noqa: F811
-    code = SAY + "show(0, text('good'))\nshow(0, text('bad') | {'size': -1})\n" + WAIT
-    add_view_plugin(live.board.plugins, "live", code)
-    with live:
-        until(lambda: "size" in (live.backend().error or ""))
-        assert live.backend().status == "error"
-        item = native(live)[0][0]
-        assert item["view"]["value"] == "good" and item["stale"] is True
-
-
-@needs_bwrap
-def test_a_view_for_no_widget_is_an_error(live):  # noqa: F811
-    add_view_plugin(live.board.plugins, "live", SAY + "show(1, text('x'))\n" + WAIT)
-    with live:
-        until(lambda: live.backend().status == "error")
-        assert "1번 위젯" in native(live)[0][0]["message"]
-
-
-@needs_bwrap
-@pytest.mark.parametrize("system", [False, True])
-def test_only_the_system_permission_shows_sys(live, system):  # noqa: F811
-    code = SAY + "show(0, text(str(os.path.exists('/sys/class'))))\n" + WAIT
-    add_view_plugin(live.board.plugins, "live", code, permissions={"system": system})
-    with live:
-        until(lambda: values(live)[0] == [str(system)])
-
-
-@pytest.mark.parametrize("change", [
-    {"backend": None}, {"backend": {"runtime": "ruby", "entry": "main.py"}}, {"permissions": {"root": True}},
-    {"widgets": [{"id": "main", "name": "Main", "module": "main.js"}]}, {"api": 0}, {"api": 2},
-])
-def test_wrong_manifests_are_reported(board, change):
-    add_view_plugin(board.plugins, "live", "", **change)
-    board.start()
-    assert "live" in board.phone().get("/api/admin/state").json()["plugin_errors"]
+def check_view(view):
+    """What the server makes of a view of a plugin, with all defaults filled in."""
+    done = subprocess.run(
+        [sys.executable, "-m", "nookboard", "check-view"], input=json.dumps(view), text=True, capture_output=True, cwd=CORE)
+    assert done.returncode == 0, done.stderr
+    return json.loads(done.stdout)["view"]
 
 
 def answer(*pages, loop=True, show=None):

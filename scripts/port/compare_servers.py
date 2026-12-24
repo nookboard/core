@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Ask the Python and the Rust server the same questions, and compare the whole answers.
 
-Usage: compare_servers.py <nookboard program> <plugins folder>
+Usage: compare_servers.py <core with the Python server> <plugins folder>
 
 Both run all official plugins with the same settings and the same fake system around them.
 """
@@ -14,10 +14,12 @@ import sys
 import tempfile
 from pathlib import Path
 
-CORE = Path(__file__).resolve().parents[1]
+CORE = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(CORE / "tests/contract"))
 
 import harness  # noqa: E402
+
+VERSIONS = [re.search('__version__ = "(.*)"', Path(core, "nookboard/__init__.py").read_text())[1] for core in (sys.argv[1], CORE)]
 
 # What differs between any two runs.
 CHANGING = {"boot", "created", "code", "uptime", "disk_free", "disk_total", "temperature", "checked", "qr", "modules", "url", "address"}
@@ -31,6 +33,10 @@ def steady(value, key=""):
         named = {k: steady(v, k) for k, v in value.items()}
         # Ids of devices and codes are random. Those of plugins are not.
         return {k: "random" if k in ("id", "pairing") and re.fullmatch("[0-9a-f]{8}", str(v)) else v for k, v in named.items()}
+    if value in ("starting", "running"):
+        return "alive"  # Which of them is a matter of milliseconds.
+    if value in VERSIONS:
+        return "version"
     return [steady(item) for item in value] if isinstance(value, list) else value
 
 
@@ -119,10 +125,10 @@ def questions(board, plugins):
 
 
 def main():
-    program, plugins = sys.argv[1], Path(sys.argv[2]).resolve()
+    old, plugins = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()
     answers = []
-    for command in ([sys.executable, "-m", "nookboard"], [program]):
-        harness.SERVER = command
+    for core in (old, CORE):
+        harness.CORE = core
         with tempfile.TemporaryDirectory() as tmp:
             board = harness.Board(Path(tmp, "board"))
             for path in plugins.glob("*/manifest.json"):

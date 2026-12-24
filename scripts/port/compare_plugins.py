@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Give the same plugin folders to the Python and the Rust server, and compare what they make of them.
 
-Usage: compare_plugins.py <nookboard program> <plugins folder> [number of folders]
+Usage: compare_plugins.py <core with the Python server> <nookboard program> <plugins folder> [number of folders]
 
 The folders are the official plugins, and copies whose manifest.json has random mistakes, always the same ones.
 """
@@ -14,7 +14,7 @@ import tempfile
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, sys.argv[1])
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from compare_views import places  # noqa: E402
@@ -70,7 +70,7 @@ def expected(folder):
 
 
 def main():
-    program, plugins, wanted = sys.argv[1], Path(sys.argv[2]), int(sys.argv[3]) if len(sys.argv) > 3 else 10_000
+    program, plugins, wanted = sys.argv[2], Path(sys.argv[3]), int(sys.argv[4]) if len(sys.argv) > 4 else 10_000
     sources = sorted(path.parent for path in plugins.resolve().glob("*/manifest.json"))
     chance = random.Random(1)
     with tempfile.TemporaryDirectory() as tmp:

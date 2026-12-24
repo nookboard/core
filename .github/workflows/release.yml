@@ -26,22 +26,58 @@ jobs:
           echo "$tag: new=$new"
           echo "new=$new" >> "$GITHUB_OUTPUT"
 
-  test:
+  build:
     needs: version
     if: needs.version.outputs.new == 'true'
-    # The same system and processor as on a Pi. The plugins' sandbox needs a privileged container.
     runs-on: ubuntu-24.04-arm
+    container: debian:trixie
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates rustup gcc libc6-dev qemu-user \
+            crossbuild-essential-arm64 crossbuild-essential-armhf crossbuild-essential-amd64
+      - run: cargo fmt --all --check && cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+      - run: deploy/build.sh
+      # No machine here can run it otherwise.
+      - run: qemu-arm bin/armv7l/nookboard check
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: programs
+          path: bin
+          if-no-files-found: error
+
+  test:
+    needs: build
+    # The same system as on a Pi. The plugins' sandbox needs a privileged container.
+    strategy:
+      matrix:
+        runner: [ubuntu-24.04-arm, ubuntu-24.04]
+    runs-on: ${{ matrix.runner }}
     container:
       image: debian:trixie
       options: --privileged
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: programs
+          path: bin
       - run: apt-get update && apt-get install -y --no-install-recommends $(cat deploy/packages.txt) ca-certificates iproute2
+      - name: Unpack the fonts, as deploy/native.sh does
+        run: |
+          fonts="$HOME/.local/share/nookboard/fonts"
+          mkdir -p "$fonts"
+          cp nookboard/static/fonts/*.woff2 "$fonts/"
+          for font in "$fonts"/*.woff2; do woff2_decompress "$font"; done
       - run: |
+          chmod +x bin/*/nookboard # Artifacts forget this.
           /usr/bin/python3 -m venv .venv
-          .venv/bin/pip install -r requirements.txt pytest httpx
-          .venv/bin/python -m pytest -rs
+          .venv/bin/pip install pytest pytest-xdist httpx
+          .venv/bin/python -m pytest -rs -n 4
 
   publish:
     needs: test
@@ -52,6 +88,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: programs
+          path: bin
       - env:
           GH_TOKEN: ${{ github.token }}
         run: |

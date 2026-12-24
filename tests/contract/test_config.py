@@ -1,7 +1,7 @@
 import json
 
 import pytest
-from harness import HOME, KEYS, SETTINGS, add_plugin, admin, save, saved, until
+from harness import HOME, KEYS, SETTINGS, add_plugin, admin, needs_sandbox, save, saved, until
 
 NIGHT = {"enabled": True, "start": "23:00", "end": "07:00"}
 
@@ -75,6 +75,7 @@ def test_a_stale_edit_does_not_overwrite_another_device(started, phone):
     assert admin(phone)["pages"] == [[sized(5)]]
 
 
+@needs_sandbox
 def test_a_missing_or_switched_off_plugin(started, phone):
     saved(phone, pages=[[{"plugin": "gone", "widget": "main"}, HOME]])
     assert started.pages()[0][0] == {"message": "gone/main: 설치되어 있지 않습니다"}

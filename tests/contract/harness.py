@@ -1,6 +1,6 @@
 """Tests of a running server, over HTTP, that do not care what it is written in.
 
-NOOKBOARD_SERVER is the command that starts it. Without it, the Python server is tested.
+NOOKBOARD_SERVER is the command that starts it. Without it, the one that deploy/build.sh made is tested.
 """
 
 import contextlib

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Give the same views to the Python and the Rust server, and compare what they make of them.
 
-Usage: compare_views.py <nookboard program> <plugins folder> [number of views]
+Usage: compare_views.py <core with the Python server> <nookboard program> <plugins folder> [number of views]
 
 The views are those of the official plugins, and copies with random mistakes. The seed is fixed, so a run can be repeated.
 """
@@ -13,7 +13,7 @@ import sys
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, sys.argv[1])
 
 VALUES = [
     None, True, False, 0, 1, -1, 0.5, 1.0, 2, 7, 24, 24.5, 31, 32, 100, 100.0, 100.5, 200, 201, 400, 400.0, 900, 901, 1e9, 1e-9,
@@ -90,7 +90,7 @@ def expected(lines):
 
 
 def main():
-    program, plugins, wanted = sys.argv[1], Path(sys.argv[2]), int(sys.argv[3]) if len(sys.argv) > 3 else 100_000
+    program, plugins, wanted = sys.argv[2], Path(sys.argv[3]), int(sys.argv[4]) if len(sys.argv) > 4 else 100_000
     whole = [
         view for file in sorted(plugins.glob("*/samples.json"))
         for themes in json.loads(file.read_text())["views"].values() for view in themes.values()

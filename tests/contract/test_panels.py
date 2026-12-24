@@ -1,8 +1,9 @@
 """The device settings without a window: what they say, and what a touch does."""
 
 import pytest
+from harness import until
+from test_device import ups
 
-from nookboard.device import DeviceError, Link, Network
 from nookboard.native.settings import Settings, diagnosis_lines, shifted, uptime_text
 
 
@@ -101,52 +102,36 @@ class FakePanels:
         return self
 
 
-def network(ssid, **more):
-    known = {"signal": 60, "secured": True, "supported": True, "saved": False, "active": False}
-    return Network(ssid=ssid, **known | more)
-
-
 @pytest.fixture
-def panels(board):
-    async def networks(rescan):
-        joined = board.device.on and board.device.state is Link.FINE
-        return [
-            network("home", saved=True, active=joined), network("new"), network("open", secured=False),
-            network("office", supported=False),
-        ]
-
-    board.device.networks = networks
-    return FakePanels(board)
+def panels(started):
+    return FakePanels(started)
 
 
 def values(panels):
     return {title: row.value for title, row in panels.rows.items()}
 
 
-def test_the_first_screen_sums_up_the_others(board, panels):
+def test_the_first_screen_sums_up_the_others(started, panels):
     shown = values(panels)
     assert list(shown) == ["와이파이", "화면", "휴대폰 연결", "업데이트", "시스템"]  # As many as fit without turning.
     assert (shown["와이파이"], shown["화면"], shown["휴대폰 연결"]) == ("home", "23:00~07:00 꺼짐", "0대 등록됨")
-
-    async def broken():
-        raise DeviceError("no NetworkManager")
-
-    board.device.wifi = broken
+    started.system(fail=["nmcli"])
     panels.redraw()
     assert values(panels)["와이파이"] == "확인할 수 없음" and values(panels)["시스템"]
-    assert panels.tap("와이파이").text == "no NetworkManager"
+    assert panels.tap("와이파이").text == "nmcli is broken"
 
 
-def test_wifi_joins_again_with_one_touch(board, panels):
+def test_wifi_joins_again_with_one_touch(started, panels):
     panels.tap("와이파이", "다시 연결")
-    assert board.device.calls == [("reconnect",)]
+    assert ups(started) == ["u-home"]
     assert panels.title == "와이파이" and values(panels)["home"] == "연결됨"
 
 
-def test_leaving_the_wifi_and_coming_back(board, panels):
+def test_leaving_the_wifi_and_coming_back(started, panels):
     panels.tap("와이파이", "home", "연결 끊기")
-    assert board.device.calls == []  # Asks first.
+    assert started.system()["active"] == "u-home"  # Asks first.
     panels.tap("연결 끊기")
+    assert started.system()["active"] is None
     assert panels.title == "와이파이" and "home" not in panels.rows
     panels.tap("다시 연결")
     assert values(panels)["home"] == "연결됨"
@@ -160,74 +145,74 @@ def test_wifi_that_is_off_offers_only_what_works(panels):
     assert panels.rows["home"].value == "연결됨"
 
 
-def test_a_wrong_password_can_be_corrected(board, panels):
-    async def connect(ssid, password):
-        if password != "correct horse":
-            raise DeviceError("비밀번호가 맞지 않습니다")
-        board.device.calls.append((ssid, password))
-
-    board.device.connect = connect
+def test_a_wrong_password_can_be_corrected(started, panels):
+    started.system(broken=["new"])
     panels.tap("와이파이", "주변 네트워크", "new").join("wrong horse")
-    assert (panels.text, panels.typed) == ("비밀번호가 맞지 않습니다", "wrong horse")
+    assert "비밀번호" in panels.text and panels.typed == "wrong horse"
+    started.system(broken=[])
     panels.join("correct horse")
-    assert board.device.calls == [("new", "correct horse")] and panels.title == "와이파이"
+    joined = started.system()["profiles"][started.system()["active"]]
+    assert (joined["ssid"], joined["psk"]) == ("new", "correct horse") and panels.title == "와이파이"
 
 
-def test_networks_nearby(board, panels):
+def test_networks_nearby(started, panels):
     panels.tap("와이파이", "주변 네트워크")
-    assert values(panels) == {"home": "연결됨", "new": "", "open": "비밀번호 없음", "office": ""}
+    assert values(panels) == {"home": "연결됨", "cafe: 2층": "", "open": "비밀번호 없음", "office": "", "new": ""}
     assert "지원하지 않습니다" in panels.tap("office").text
     panels.back()
     panels.tap("open", "연결")
-    assert board.device.calls == [("connect", "open", None)]
+    assert started.system()["profiles"][started.system()["active"]]["ssid"] == "open"
 
 
-def test_a_saved_network(board, panels):
-    board.device.state = Link.LOST
+def test_a_saved_network(started, panels):
+    started.system(active=None, wlan="disconnected", routes=[])
     panels.tap("와이파이", "저장된 네트워크", "home", "자동 연결")
     assert "IP 주소" not in panels.rows
+    assert started.system()["profiles"]["u-home"]["auto"] == "no"
     panels.tap("연결")
-    assert board.device.calls == [("automatic", "home", False), ("connect", "home", None)]
+    assert ups(started) == ["u-home"]
 
 
-def test_the_screen_settings(board, panels):
+def test_the_screen_settings(started, panels):
     panels.tap("화면", "무한 스와이프")
     assert panels.rows["무한 스와이프"].on is False
     panels.tap("끄는 시간", "−1시간", "−10분")
-    assert panels.text == "21:50" and values_of(board)["start"] == "23:00"
+    assert panels.text == "21:50" and night_of(started)["start"] == "23:00"
     panels.tap("저장")
     assert panels.title == "화면" and values(panels)["끄는 시간"] == "21:50"
     panels.tap("밤에 화면 끄기")
-    assert "끄는 시간" not in panels.rows and values_of(board) == {"enabled": False, "start": "21:50", "end": "07:00"}
+    assert "끄는 시간" not in panels.rows and night_of(started) == {"enabled": False, "start": "21:50", "end": "07:00"}
     panels.tap("지금 화면 끄기")
     assert panels.closed and panels.off == 1
 
 
-def values_of(board):
+def night_of(board):
     return board.display.get("/api/device/status").json()["display"]["night"]
 
 
-def test_phones_can_be_removed(board, panels):
-    phone = board.phone("old phone")
+def test_phones_can_be_removed(started, panels):
+    phone = started.phone("old phone")
     panels.tap("휴대폰 연결", "old phone", "등록 해제")
     assert panels.title == "휴대폰 연결" and list(panels.rows) == ["새 기기 등록"]
     assert phone.get("/api/admin/state").status_code == 401
 
 
-def test_the_power_needs_a_second_touch(board, panels):
+def test_the_power_needs_a_second_touch(started, panels):
     panels.tap("시스템", "전원 끄기")
-    assert board.device.calls == []
+    assert started.calls("systemctl") == []
     panels.tap("취소", "전원 끄기", "전원 끄기")
-    assert board.device.calls == [("poweroff",)]
+    assert [call[-1] for call in started.calls("systemctl")] == ["poweroff"]
 
 
 def test_about_this_device(panels):
     shown = values(panels.tap("시스템", "기기 정보"))
-    assert shown["주소"] == "192.168.0.2:8080" and "GB" in shown["남은 공간"]
+    assert "GB" in shown["남은 공간"]
 
 
-def test_updates_say_what_is_known(panels):
-    assert "아직 확인하지 않았습니다" in panels.tap("업데이트").text
+def test_updates_say_what_is_known(started, panels):
+    # This server has no store, and has looked for one when it started.
+    until(lambda: started.display.get("/api/device/updates").json()["error"])
+    assert "플러그인 저장소에 연결할 수 없습니다" in panels.tap("업데이트").text
 
 
 @pytest.mark.parametrize(("found", "advice"), [

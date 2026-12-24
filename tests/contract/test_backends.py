@@ -416,6 +416,37 @@ def test_pictures_of_a_draft(board, run):
     until(lambda: board.count() == 1)
 
 
+def test_a_draft_ends_when_nobody_looks(board, run):
+    phone = run(LABELS, widgets=[{"id": "main", "name": "Main", "settings": LABEL}])
+    saved(phone, pages=[[placed("saved")]])
+    picture(phone, draft([placed("new")]))
+    assert board.count() == 2
+    until(lambda: board.count() == 1, 45)
+    picture(phone, draft([placed("new")]))
+    assert board.count() == 2
+
+
+def test_someone_else_can_draw_soon(board, run):
+    phone = run(LABELS, widgets=[{"id": "main", "name": "Main", "settings": LABEL}])
+    picture(phone, draft([placed("one")]))
+    other, theirs = board.phone("other"), draft([placed("two")])
+    assert other.post("/api/admin/picture", json=theirs).status_code == 503
+    picture(other, draft([placed("one")]))  # The same runs already.
+    until(lambda: other.post("/api/admin/picture", json=theirs).status_code in (200, 204), 15)
+
+
+def test_a_missing_font_is_reported_and_forgiven(board, run):
+    phone = run(LABELS, widgets=[{"id": "main", "name": "Main", "settings": LABEL}])
+    fonts = board.home / ".local/share/nookboard/fonts"
+    there = fonts.rename(fonts.with_name("elsewhere"))
+    until(lambda: "view" in board.pages()[0][0])
+    body = draft([placed("x")])
+    answer = until(lambda: (a := phone.post("/api/admin/picture", json=body)).status_code != 204 and a)
+    assert answer.status_code == 503 and "글꼴" in answer.json()["detail"]
+    there.rename(fonts)
+    picture(phone, body)
+
+
 def test_pictures_of_samples(board, run):
     view = {"type": "text", "value": "sample", "size": 5}
     samples = {"now": "2026-12-24T09:41:00", "views": {"main": {"plain": view, "wave": {"type": "none"}}}}

@@ -3,12 +3,11 @@
 import io
 import json
 import sys
+from pathlib import Path
 
 import pytest
 
-from nookboard.backends import SDK
-
-sys.path.insert(0, str(SDK))
+sys.path.insert(0, str(Path(__file__).parents[1] / "nookboard/sdk"))
 import nookboard_places as places  # noqa: E402
 from nookboard_weather import PLACES, coordinates, place  # noqa: E402
 

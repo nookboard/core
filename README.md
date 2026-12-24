@@ -63,18 +63,25 @@ python3 -m nookboard.updater --back   # 바로 전 버전으로
 
 ## 개발 폴더에서 실행
 
-`core` 저장소를 받은 폴더에서:
+서버는 Rust, Pi 화면과 업데이터는 Python으로 되어 있습니다. [Rust](https://rustup.rs)를 설치하고 `core` 저장소를 받은 폴더에서:
 
 ```bash
-python3 -m venv .venv
-.venv/bin/pip install -e '.[dev]'
-.venv/bin/nookboard
+cargo run --release
 ```
+
+플러그인은 `bubblewrap` 안에서만 실행되므로, 화면에 내용이 나오려면 Linux가 필요합니다.
 
 Pi 화면까지 개발할 때는 먼저 `sudo apt install $(cat deploy/packages.txt)`로 시스템 패키지를 설치하세요.
 서버가 뜬 뒤 다른 터미널에서 `./deploy/native.sh`로 Pi 화면을 띄웁니다.
 
-로그인할 때 배포판 대신 개발 폴더를 실행하려면 `./deploy/install.sh`를 실행하고 다시 로그인합니다.
+로그인할 때 배포판 대신 개발 폴더를 실행하려면 아래 명령을 실행하고 다시 로그인합니다.
+
+```bash
+python3 -m venv .venv
+./deploy/build.sh --here
+./deploy/install.sh
+```
+
 배포판으로 돌아가려면 `~/.local/share/nookboard/core/current/deploy/install.sh`를 실행합니다.
 
 ## Pi 화면
@@ -194,7 +201,7 @@ cd ~/.local/share/nookboard/core/current
 다른 저장소를 쓰려면 ZIP 주소를 넘깁니다. 로그인이 필요한 비공개 저장소는 지원하지 않습니다.
 
 ```bash
-.venv/bin/nookboard --store https://codeload.github.com/<소유자>/<저장소>/zip/refs/heads/main
+cargo run --release -- --store https://codeload.github.com/<소유자>/<저장소>/zip/refs/heads/main
 ```
 
 플러그인을 개발할 때는 `--plugins ../plugins`로 폴더를 직접 불러옵니다. 이 폴더의 플러그인은 관리 화면에서 업데이트하거나 제거할 수 없습니다.
@@ -215,18 +222,25 @@ cd ~/.local/share/nookboard/core/current
 ## 테스트
 
 ```bash
-.venv/bin/python -m pytest
+cargo test
+./deploy/build.sh --here
+uv run pytest -n 4
 ```
+
+`tests/contract/`는 서버를 실제로 띄우고 HTTP로만 검사합니다. 와이파이나 전원 같은 시스템 명령은 가짜 프로그램이 대신합니다.
+`bubblewrap`이나 `/usr/bin/python3`의 GTK가 없는 컴퓨터에서는 그 테스트를 건너뜁니다. 배포할 때 GitHub Actions는 모두 실행합니다.
 
 ## 배포
 
-1. `nookboard/__init__.py`의 버전을 올립니다. 의존성이 바뀌었으면 `requirements.txt`를, 필요한 apt 패키지가 바뀌었으면 `deploy/packages.txt`를 고칩니다.
+1. `nookboard/__init__.py`의 버전을 올립니다. 서버도 빌드할 때 이 값을 읽습니다. 필요한 apt 패키지가 바뀌었으면 `deploy/packages.txt`를 고칩니다.
 2. `CHANGELOG.md`에 새 버전의 내용을 적습니다. 업데이트 화면에 그대로 나옵니다.
-3. `main`에 올리면 GitHub Actions가 테스트를 실행하고, 통과하면 릴리스를 올립니다. 버전이 그대로면 아무것도 하지 않습니다.
+3. `main`에 올리면 GitHub Actions가 세 가지 프로세서용 서버를 빌드하고 테스트를 실행하고, 통과하면 릴리스를 올립니다. 버전이 그대로면 아무것도 하지 않습니다.
 
-Actions 없이 배포하려면 `./deploy/release.py`를 실행합니다. `dist/`에 파일을 만들고, GitHub에 올리는 명령을 보여 줍니다.
+Actions 없이 배포하려면 Debian에서 `./deploy/build.sh`와 `./deploy/release.py`를 차례로 실행합니다. `dist/`에 파일을 만들고, GitHub에 올리는 명령을 보여 줍니다.
 
 `python -m nookboard check`와 `/api/device/health`는 다른 버전의 업데이터도 쓰므로 동작을 바꾸지 마세요.
+이미 설치된 업데이터는 `.venv`를 만들고 `requirements.txt`를 설치한 뒤 `python -m nookboard`로 서버를 띄웁니다.
+그래서 `nookboard/__main__.py`는 `bin/`의 서버를 실행하기만 하고, `requirements.txt`는 비어 있어도 배포 파일에 있어야 합니다.
 
 ## 다음 단계
 

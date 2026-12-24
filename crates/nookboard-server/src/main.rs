@@ -20,7 +20,7 @@ mod vault;
 mod zones;
 
 use std::ffi::OsString;
-use std::io::{self, BufRead, BufWriter, Read, Write};
+use std::io::{self, BufRead, Read, Write};
 use std::net::SocketAddr;
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
@@ -39,7 +39,12 @@ use crate::store::STORE_URL;
 /// Open connections may finish for this long when the server stops.
 const FAREWELL: Duration = Duration::from_secs(3);
 
-const HELP: &str = "\
+/// Also tells deploy/release.py which version a program is.
+const HELP: &str = concat!(
+    "nookboard ",
+    env!("NOOKBOARD_VERSION"),
+    "
+
 usage: nookboard [run|pair|check] [options]
        nookboard check-view < views
        nookboard check-plugin <folder>...
@@ -56,7 +61,8 @@ usage: nookboard [run|pair|check] [options]
   --releases URL   where releases of the core are published
   --config FILE    the settings
   --host ADDRESS   where to listen (0.0.0.0)
-  --port PORT      where to listen (8080)";
+  --port PORT      where to listen (8080)"
+);
 
 struct Arguments {
     command: String,
@@ -239,9 +245,9 @@ fn check(arguments: &Arguments) -> Result<(), String> {
     Ok(())
 }
 
-/// Reads one view per line, and says for each what the screen would get or what is wrong.
+/// Reads one view per line, and says for each at once what the screen would get or what is wrong.
 fn check_views() -> io::Result<()> {
-    let mut out = BufWriter::new(io::stdout().lock());
+    let mut out = io::stdout().lock();
     for line in io::stdin().lock().split(b'\n') {
         let answer = match serde_json::from_slice::<Value>(&line?) {
             Ok(view) => match nookboard_view::check_view(&view, &zones::is_known) {
@@ -252,7 +258,7 @@ fn check_views() -> io::Result<()> {
         };
         writeln!(out, "{answer}")?;
     }
-    out.flush()
+    Ok(())
 }
 
 /// Says for each plugin folder, one per line, what the core makes of it. Fails if one cannot be used.

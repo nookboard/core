@@ -2,6 +2,7 @@ import subprocess
 
 import pytest
 
+from nookboard.native.calibrate import BTN_TOUCH, Press
 from nookboard.native.touch import Touch
 
 WIDTH = 480
@@ -80,6 +81,10 @@ def test_a_swipe_from_a_corner_is_not_a_tap():
     assert tap(touch, 20, 20, 1.6) is None
 
 
+HAS_GTK = not subprocess.run(["/usr/bin/python3", "-c", "import gi; gi.require_version('Gtk', '4.0')"], capture_output=True).returncode
+
+
+@pytest.mark.skipif(not HAS_GTK, reason="needs gir1.2-gtk-4.0")
 def test_keyboard_has_every_character_of_a_password():
     code = """
 import gi
@@ -95,3 +100,20 @@ assert all(len(lines[-1]) * 2 + 6 <= COLUMNS for lines in LAYOUTS.values())
     assert done.returncode == 0, done.stderr
     # The space has a key of its own.
     assert sorted(done.stdout.strip()) == [chr(c) for c in range(ord("!"), ord("~") + 1)]
+
+
+def test_bounce_and_drag_are_not_extra_taps():
+    press = Press([(50, 0, 100), (50, 0, 100)])
+
+    def touch(t, *xs):
+        press.feed(1, BTN_TOUCH, 1, t)
+        for x in xs:
+            press.feed(3, 0, x, t)
+            press.feed(0, 0, 0, t)
+        press.feed(1, BTN_TOUCH, 0, t)
+        return press.feed(0, 0, 0, t)
+
+    assert touch(1, 11, 13, 12) == (.12, .5)
+    assert touch(1.1, 12) is None
+    assert touch(2, 12, 78) is None
+    assert touch(3, 87) == (.87, .5)
