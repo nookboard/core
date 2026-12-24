@@ -18,6 +18,7 @@ log = logging.getLogger(__name__)
 STORE_URL = "https://codeload.github.com/nookboard/plugins/zip/refs/heads/main"
 MAX_DOWNLOAD = 20 * 2**20
 MAX_MANIFEST = 256 * 2**10
+MAX_FILE = 2**20
 MAX_AGE = 600
 TIMEOUT = 20
 
@@ -97,6 +98,17 @@ class Store:
                 self._data = data
                 self._fetched = time.monotonic()
             return self.listed
+
+    def file(self, plugin_id: str, name: str) -> bytes | None:
+        """A file next to the manifest of a listed plugin, from the last download."""
+        if plugin_id not in (self._catalog or {}):
+            return None
+        try:
+            with zipfile.ZipFile(io.BytesIO(self._data)) as archive:
+                info = archive.getinfo(f"{self._catalog[plugin_id][1]}/{name}")
+                return archive.read(info) if info.file_size <= MAX_FILE else None
+        except (KeyError, zipfile.BadZipFile, NotImplementedError, RuntimeError, OSError):
+            return None
 
     async def install(self, plugin_id: str, target: Path, reserved: set[str]) -> Manifest:
         """Install from the same download the catalog came from, so it matches what was listed."""

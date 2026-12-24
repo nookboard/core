@@ -141,6 +141,19 @@ def test_removing_a_plugin_cleans_up_its_widgets_and_settings(board, tmp_path):
     assert list(board.installed.iterdir()) == []
 
 
+def test_pages_that_only_showed_a_removed_plugin_go_along(board, tmp_path):
+    phone = board.phone()
+    state = phone.post("/api/admin/plugins", content=pack(tmp_path)).json()
+    extra, demo = {"plugin": "extra", "widget": "main"}, {"plugin": "demo", "widget": "main"}
+    body = {
+        "revision": state["revision"], "loop": True, "disabled": [], "screen": None, "night": {}, "plugin_settings": {},
+        "pages": [[extra], [demo, extra], [], [extra, extra], [demo]],
+    }
+    assert phone.put("/api/admin/config", json=body).status_code == 200
+    pages = phone.delete("/api/admin/plugins/extra").json()["pages"]
+    assert [[item["plugin"] for item in page] for page in pages] == [["demo"], [], ["demo"]]  # An empty one was empty before.
+
+
 @pytest.mark.parametrize("name", ["demo", "gone", "..", "%2e%2e"])
 def test_only_installed_plugins_can_be_removed(board, name):
     assert board.phone().delete(f"/api/admin/plugins/{name}").status_code in (404, 405)

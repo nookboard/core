@@ -9,132 +9,170 @@
   <script type="module" src="/static/admin.js"></script>
 </head>
 <body>
-  <header>
-    <button id="menu" type="button" aria-label="메뉴" aria-controls="sidebar" aria-expanded="false" hidden>☰</button>
-    <h1 id="title">Nookboard</h1>
-  </header>
-
   <main id="pair" hidden>
-    <h2>이 기기 등록</h2>
-    <p>Pi 화면의 오른쪽 위 모서리를 두 번 터치하면 코드가 나옵니다.</p>
-    <form id="pair-form">
-      <label for="code">6자리 코드</label>
-      <input id="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required>
-      <button class="primary">등록</button>
-    </form>
+    <div class="pi" aria-hidden="true">
+      <div class="frame">
+        <div class="board sketch"><b class="hours">20</b><b class="minutes">48</b><b class="date">12월 22일<br>화요일</b></div>
+        <i class="spot"></i>
+      </div>
+    </div>
+    <div class="enter">
+      <h1>이 기기 등록</h1>
+      <p>Pi 화면의 오른쪽 위 모서리를 두 번 터치하면 코드가 나옵니다.</p>
+      <form id="pair-form">
+        <label for="code">6자리 코드</label>
+        <div class="put">
+          <input id="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required aria-describedby="pair-error">
+          <button class="b go">등록</button>
+        </div>
+        <p id="pair-error" class="wrong" role="alert"></p>
+      </form>
+    </div>
   </main>
 
   <div id="admin" hidden>
-    <nav id="sidebar" aria-label="설정">
-      <p class="brand">Nookboard</p>
-      <p class="group">화면</p>
-      <a href="#pages">페이지 구성</a>
-      <a href="#screen">기기 화면</a>
-      <p class="group">플러그인</p>
-      <a href="#store">스토어</a>
-      <a href="#plugins">설치됨</a>
-      <p class="group">시스템</p>
-      <a href="#updates">업데이트 <span id="update-count" class="badge" hidden></span></a>
-      <a href="#system">기기와 관리</a>
-    </nav>
-    <div id="backdrop" hidden></div>
+    <header class="top">
+      <h1>Nookboard</h1>
+      <nav aria-label="설정">
+        <a href="#pages">페이지 구성</a>
+        <a href="#screen">기기 화면</a>
+        <a href="#plugins">플러그인</a>
+        <a href="#store">스토어</a>
+        <a href="#system">기기와 관리<span id="update-count" class="badge" hidden></span></a>
+      </nav>
+      <div class="save">
+        <span id="save-state" role="status"></span>
+        <button id="discard" type="button" class="b">취소</button>
+        <button id="save" type="button" class="b go">저장</button>
+      </div>
+    </header>
+    <div id="banner" class="banner" role="status" hidden></div>
 
     <main id="content">
-      <p id="config-error" class="warning" hidden></p>
-      <section id="preview">
-        <p id="preview-status" class="hint" role="status" hidden></p>
-        <div id="preview-stage">
-          <img id="preview-screen" alt="Pi 화면 미리보기" hidden>
+      <section data-view="pages" hidden>
+        <div class="hd"><h2>페이지</h2><span>Pi에서 넘기는 순서입니다. 끌어서 바꿀 수 있습니다</span></div>
+        <div id="page-strip" class="wall" role="group" aria-label="페이지"></div>
+        <div id="chooser" class="chooser"></div>
+        <div id="first" class="first"></div>
+        <div id="open" class="open">
+          <div class="big">
+            <div data-preview="pages"></div>
+            <div class="hd2">
+              <h3 id="page-title"></h3>
+              <span id="show"></span>
+              <span id="order" class="order" role="group" aria-label="페이지 순서"></span>
+            </div>
+          </div>
+          <div id="themes" role="group" aria-label="테마"></div>
+          <div class="set">
+            <div id="parts" class="parts"></div>
+            <div id="fields" class="stack"></div>
+            <div id="beside" class="beside"></div>
+          </div>
         </div>
       </section>
 
-      <div id="views">
-        <section data-view="pages" data-preview hidden>
-          <div id="page-strip" role="group" aria-label="페이지"></div>
-          <div id="page-editor"></div>
-        </section>
-        <section data-view="screen" data-preview hidden>
-          <div id="screen-fields"></div>
-          <label class="field toggle"><span>무한 스와이프</span><input id="loop" type="checkbox"></label>
-          <p class="hint">마지막 페이지에서 더 밀면 첫 페이지로 이어집니다.</p>
-          <div id="touch-controls" hidden>
-            <h2>터치 보정 <span class="hint">ADS7846</span></h2>
-            <p class="hint">LCD에 나타나는 점 다섯 개를 차례로 누르세요.</p>
-            <p id="touch-status" role="status"></p>
-            <div class="actions">
-              <button id="touch-start">보정 시작</button>
-              <button id="touch-apply" class="primary" hidden>보정 적용</button>
-              <button id="touch-cancel" hidden>취소</button>
-              <button id="touch-reset" hidden>보정 제거</button>
+      <section data-view="screen" class="view" hidden>
+        <div class="nightbox">
+          <label class="f sw"><span>밤에 화면 끄기<small id="night-text"></small></span><input id="night-enabled" type="checkbox" role="switch"></label>
+          <div id="night" class="day">
+            <div class="bar">
+              <i></i><i></i>
+              <button type="button" class="knob" data-night="start" role="slider" aria-label="끄는 시간" aria-valuemin="0" aria-valuemax="1439"><b></b></button>
+              <button type="button" class="knob" data-night="end" role="slider" aria-label="켜는 시간" aria-valuemin="0" aria-valuemax="1439"><b></b></button>
+            </div>
+            <div class="ticks" aria-hidden="true"><span>0시</span><span>6시</span><span>12시</span><span>18시</span><span>24시</span></div>
+          </div>
+          <small>꺼진 화면을 터치하면 10초 동안 켜집니다</small>
+        </div>
+        <h2>화면</h2>
+        <div class="scr2">
+          <div class="look">
+            <div class="stand"><div class="frame" data-preview="screen"></div></div>
+            <p id="look-text" class="calm"></p>
+            <div id="look-turn" class="turn"></div>
+            <div class="lookset">
+              <label class="f sw"><span>지금 Pi 화면 보기</span><input id="preview-live" type="checkbox" role="switch"></label>
+              <label id="preview-size-field" class="f"><span>다른 크기의 화면으로 보기</span><select id="preview-size"></select><small>미리보기에만 적용되고 저장되지 않습니다</small></label>
             </div>
           </div>
-          <h2>밤에 화면 끄기</h2>
-          <label class="field toggle"><span>밤에 화면 끄기</span><input id="night-enabled" type="checkbox"></label>
-          <label class="field"><span>끄는 시간</span><input id="night-start" type="time" required></label>
-          <label class="field"><span>켜는 시간</span><input id="night-end" type="time" required></label>
-          <p class="hint">꺼진 화면을 터치하면 10초 동안 켜집니다.</p>
-          <h2>미리보기</h2>
-          <label class="field toggle"><span>지금 Pi 화면 보기</span><input id="preview-live" type="checkbox"></label>
-          <label id="preview-size-field" class="field"><span>다른 크기의 화면으로 보기</span><select id="preview-size"></select></label>
-          <p class="hint">미리보기에만 적용되고 저장되지 않습니다.</p>
-        </section>
-        <section data-view="store" hidden>
-          <div class="row">
-            <input id="store-search" class="grow" type="search" placeholder="플러그인 검색" aria-label="플러그인 검색">
-            <button id="store-refresh" type="button">새로고침</button>
+          <div id="screen-fields" class="stack"></div>
+        </div>
+      </section>
+
+      <section data-view="plugins" class="view" hidden>
+        <div class="hd apart">
+          <h2>설치된 플러그인</h2>
+          <div class="r"><a class="b" href="#store">스토어에서 찾기</a><button id="install" type="button" class="b">ZIP으로 추가</button></div>
+        </div>
+        <ul id="plugin-list" class="plugs"></ul>
+      </section>
+
+      <section data-view="plugin" class="view" hidden>
+        <div id="plugin-head"></div>
+        <div class="conf">
+          <div id="plugin-form" class="cform"></div>
+          <div id="plugin-uses" class="cuses"></div>
+          <div id="plugin-about" class="cinfo"></div>
+        </div>
+      </section>
+
+      <section data-view="store" hidden>
+        <div id="market" class="market">
+          <div class="finder">
+            <div class="fhead"><h2>스토어</h2><span id="store-count"></span><button id="store-refresh" type="button" class="b">새로고침</button></div>
+            <input id="store-search" type="search" placeholder="플러그인 검색" aria-label="플러그인 검색">
+            <div id="store-categories" class="cats" role="group" aria-label="카테고리"></div>
+            <label class="sw"><span>설치하지 않은 것만 보기</span><input id="store-fresh" type="checkbox" role="switch"></label>
+            <div id="store-status" role="status"></div>
+            <div id="store-list" class="rows"></div>
+            <p class="foot2">플러그인은 Pi에서 프로그램으로 실행됩니다. 믿을 수 있는 것만 추가하세요</p>
           </div>
-          <p id="store-status" class="hint" role="status"></p>
-          <ul id="store-list" class="cards"></ul>
-          <p class="hint">플러그인은 Pi에서 프로그램으로 실행됩니다. 믿을 수 있는 것만 추가하세요.</p>
-        </section>
-        <section data-view="plugins" hidden>
-          <ul id="plugin-list" class="cards"></ul>
-          <div class="actions">
-            <a class="button" href="#store">스토어에서 찾기</a>
-            <button id="install" type="button">ZIP으로 추가</button>
+          <aside id="shop" aria-label="고른 플러그인" hidden></aside>
+        </div>
+      </section>
+
+      <section data-view="system" class="view sys" hidden>
+        <div class="updates">
+          <div class="uphead">
+            <div><h2>업데이트</h2><small id="update-status" role="status"></small></div>
+            <div class="r"><button id="update-check" type="button" class="b">지금 확인</button><button id="update-all" type="button" class="b go" hidden></button></div>
           </div>
-          <p class="hint">ZIP의 플러그인은 Pi에서 프로그램을 실행하고 네트워크에 연결할 수 있습니다. 믿을 수 있는 것만 추가하세요.</p>
-          <input id="install-file" type="file" accept=".zip,application/zip" hidden>
-        </section>
-        <section data-view="updates" hidden>
-          <div class="row">
-            <p id="update-status" class="hint grow" role="status"></p>
-            <button id="update-check" type="button">지금 확인</button>
-          </div>
-          <ul id="update-list" class="cards"></ul>
-          <p class="hint">하루에 한 번 GitHub에서 새 버전을 확인합니다. 설치는 직접 누를 때만 합니다.</p>
-        </section>
-        <section data-view="system" hidden>
-          <h2>등록된 기기</h2>
+          <ul id="update-list" class="ups"></ul>
+          <p class="fine2">하루에 한 번 GitHub에서 새 버전을 확인합니다. 설치는 직접 누를 때만 합니다</p>
+        </div>
+        <div>
+          <div class="dhead"><h2>등록된 기기</h2><button id="add-device" type="button" class="b">다른 기기 등록</button></div>
           <ul id="device-list"></ul>
-          <button id="add-device" type="button">다른 기기 등록</button>
-          <div id="new-device" hidden></div>
-          <h2>문제가 생겼을 때</h2>
-          <div class="row help">
-            <p class="grow">이전 설정으로 되돌리기<span class="hint">마지막으로 저장하기 전으로 돌아갑니다</span></p>
-            <button id="undo" type="button">되돌리기</button>
-          </div>
-          <div class="row help">
-            <p class="grow">Nookboard 다시 시작<span class="hint">플러그인 파일을 직접 고쳤을 때도 필요합니다</span></p>
-            <button id="restart" type="button">다시 시작</button>
-          </div>
-        </section>
-      </div>
+        </div>
+        <div>
+          <div class="dhead"><h2>문제가 생겼을 때</h2></div>
+          <ul>
+            <li class="line"><span><strong>이전 설정으로 되돌리기</strong><small id="undo-text"></small></span><button id="undo" type="button" class="b">되돌리기</button></li>
+            <li class="line"><span><strong>Nookboard 다시 시작</strong><small>플러그인 파일을 직접 고쳤을 때도 필요합니다</small></span><button id="restart" type="button" class="b">다시 시작</button></li>
+          </ul>
+        </div>
+      </section>
     </main>
   </div>
 
-  <footer id="save-bar" hidden>
-    <button id="discard" type="button">취소</button>
-    <button id="save" type="button" class="primary">저장</button>
-  </footer>
+  <div id="preview">
+    <div id="preview-stage" class="board"><img id="preview-screen" alt="Pi 화면 미리보기" hidden></div>
+    <p id="preview-status" class="calm" role="status" hidden></p>
+  </div>
+
   <dialog id="picker" aria-labelledby="picker-title">
-    <div class="row">
-      <h2 id="picker-title" class="grow"></h2>
-      <button id="picker-close" type="button">닫기</button>
-    </div>
-    <ul id="picker-list"></ul>
-    <a class="button" href="#store">스토어에서 더 찾기</a>
+    <header><h2 id="picker-title"></h2><button id="picker-close" type="button" class="b sq" aria-label="닫기"></button></header>
+    <div id="picker-list" class="opts"></div>
+    <a class="b" href="#store">스토어에서 더 찾기</a>
   </dialog>
+  <dialog id="sheet" aria-labelledby="sheet-title">
+    <header><h2 id="sheet-title">페이지</h2><button id="sheet-close" type="button" class="b sq" aria-label="닫기"></button></header>
+    <ol id="sheet-list"></ol>
+    <footer><button id="sheet-add" type="button" class="b">페이지 추가</button></footer>
+  </dialog>
+  <dialog id="ask" class="box" aria-labelledby="ask-title"></dialog>
+  <dialog id="job" class="box" aria-labelledby="job-title"></dialog>
   <p id="toast" role="status" hidden></p>
 </body>
 </html>

@@ -32,6 +32,8 @@ from .native.board import EMPTY
 from .night import Night
 from .plugins import Plugin, Registry, discover
 from .preview import PictureError, Preview
+from .samples import FILE as SAMPLES
+from .samples import find_sample
 from .screen import Screen, ScreenControl, ScreenError
 from .store import STORE_URL, Store, StoreError
 from .updater import Core, UpdateError
@@ -40,6 +42,7 @@ from .vault import Vault
 
 STATIC = Path(__file__).parent / "static"
 COOKIE = "nookboard_device"
+SAMPLE_SIZE = 480, 320
 SILENT = 10  # Seconds without a question from the Pi's screen until it counts as gone. It asks every two.
 
 
@@ -545,11 +548,18 @@ def create_app(
             "secrets": vault.names(),
             "installed": installed(installed_dir),
             "previous": previous_versions(installed_dir),
-            "devices": [
-                d.model_dump(exclude={"token_hash"}) | {"current": d is request.state.device}
-                for d in devices.items
-            ],
+            "devices": paired_devices(request),
         }
+
+    def paired_devices(request: Request) -> list[dict[str, Any]]:
+        return [
+            d.model_dump(exclude={"token_hash"}) | {"current": d is request.state.device} for d in devices.items
+        ]
+
+    @app.get("/api/admin/devices")
+    async def admin_devices(request: Request):
+        """For the page that shows a code, to notice when it was used."""
+        return paired_devices(request)
 
     def updates_view() -> dict[str, Any]:
         return updates.view(registry, installed(installed_dir), previous_versions(installed_dir))
@@ -648,6 +658,25 @@ def create_app(
         except PictureError as exc:
             raise HTTPException(503, str(exc)) from None
 
+    @app.get("/api/admin/samples/{plugin_id}/{widget}/{theme}")
+    async def sample_picture(plugin_id: str, widget: str, theme: str, request: Request):
+        """An example page of a plugin, installed or in the store, in one theme."""
+        plugin = registry.plugins.get(plugin_id)
+        file = plugin and plugin.path / SAMPLES
+        data = file.read_bytes() if file and file.is_file() else plugin_store.file(plugin_id, SAMPLES)
+        sample = find_sample(data, widget, theme)
+        if sample is None:
+            raise HTTPException(404, "예시 화면이 없습니다")
+        tag = hashlib.sha256(json.dumps([sample, __version__], sort_keys=True).encode()).hexdigest()
+        headers = {"ETag": f'"{tag}"'}
+        if request.headers.get("if-none-match") == headers["ETag"]:
+            return Response(status_code=304, headers=headers)
+        try:
+            png = await pictures.draw_sample(sample, *SAMPLE_SIZE)
+        except PictureError as exc:
+            raise HTTPException(503, str(exc)) from None
+        return Response(png, media_type="image/png", headers=headers)
+
     @app.get("/api/admin/calibration")
     async def touch_status():
         return calibration.status()
@@ -677,6 +706,15 @@ def create_app(
         if request.headers.get("if-none-match") == headers["ETag"]:
             return Response(status_code=304, headers=headers)
         return Response(png, media_type="image/png", headers=headers)
+
+    @app.get("/api/admin/undo")
+    async def undo_target():
+        """What undoing leads to, to be shown before doing it."""
+        try:
+            previous = store.previous()
+        except (OSError, ValueError):
+            raise HTTPException(409, "되돌릴 설정이 없습니다") from None
+        return previous.model_dump() | {"pages": effective_pages(previous, registry)}
 
     @app.post("/api/admin/undo")
     async def undo(request: Request):
@@ -737,7 +775,11 @@ def create_app(
             vault.forget(plugin_id)
             rescan()
             config = store.config
-            pages = config.pages and [[i for i in page if i.plugin != plugin_id] for page in config.pages]
+            # Pages that showed nothing else go along with it.
+            pages = config.pages and [
+                [i for i in page if i.plugin != plugin_id] for page in config.pages
+                if not page or any(i.plugin != plugin_id for i in page)
+            ]
             cleaned = config.model_copy(update={
                 "pages": pages,
                 "disabled": [i for i in config.disabled if i != plugin_id],

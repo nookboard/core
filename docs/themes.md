@@ -51,7 +51,7 @@ view = theme.page(
 
 1. `nookboard/sdk/nookboard_themes/`에 파일을 만들고 `Theme`을 상속한 `Look`에 색과 다르게 그릴 부품을 적습니다. 적지 않은 부품은 기본 모양입니다.
 2. `nookboard_themes/__init__.py`의 `THEMES`에 이름을 추가합니다. 관리 화면의 선택지는 여기서 나옵니다.
-3. plugins 저장소에서 `tools/gallery.py`로 모든 위젯을 보고 `tests/test_look.py`를 실행합니다. 겹침, 넘침, 글자 크기, 대비를 확인합니다.
+3. plugins 저장소에서 `tools/gallery.py`로 모든 위젯을 보고 `tests/test_look.py`를 실행합니다. 겹침, 넘침, 글자 크기, 대비를 확인합니다. 관리 화면에 나오는 예시는 `tools/samples.py`로 다시 만듭니다.
 
 있던 테마의 이름은 사용자의 설정에 저장되어 있으므로 바꾸거나 지우지 마세요.
 이미 배포된 플러그인도 새 코어의 `nookboard_scene`과 `nookboard_themes`를 쓰므로, 있던 함수의 인자와 뜻도 바꾸지 마세요.

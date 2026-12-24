@@ -104,6 +104,24 @@ class BackendInfo(BaseModel):
     entry: str = Field(pattern=r"^[A-Za-z0-9_-]+\.py$")
 
 
+class StoreInfo(BaseModel):
+    """How the store presents a plugin."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    headline: str = Field(default="", max_length=60)
+    color: str | None = Field(default=None, pattern=r"^#[0-9a-f]{6}$")
+    theme: str = "plain"  # The one that is shown first.
+    credit: str = ""  # Where the data comes from.
+
+    @field_validator("theme")
+    @classmethod
+    def known_theme(cls, theme):
+        if theme not in THEMES:
+            raise ValueError(f"unknown theme {theme!r}")
+        return theme
+
+
 class About(BaseModel):
     """The part of a manifest that every version of the core can read. Never change what these fields mean."""
 
@@ -111,6 +129,7 @@ class About(BaseModel):
     name: str
     version: str
     description: str = ""
+    category: str = "other"  # Where the store lists it. One that the admin page does not know counts as "other".
     core: str | None = Field(default=None, pattern=r"^[0-9]+\.[0-9]+\.[0-9]+$")  # The oldest core it works with.
 
 
@@ -133,6 +152,7 @@ class Manifest(About, Configurable):
     api: Literal[1]
     backend: BackendInfo
     permissions: Permissions = Permissions()
+    store: StoreInfo = StoreInfo()
     widgets: list[WidgetInfo] = Field(min_length=1)
     secrets: dict[Annotated[str, Field(pattern=r"^[A-Za-z][A-Za-z0-9_-]*$")], SecretInfo] = {}
 

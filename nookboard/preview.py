@@ -19,6 +19,8 @@ IDLE = 30
 HELD = 5
 # A plugin that just started may not have drawn yet. Until then the page keeps its last picture.
 SETTLE = 2
+# Pictures of samples to remember. Each has about 20 KB.
+MAX_SAMPLES = 200
 
 
 class PictureError(Exception):
@@ -36,6 +38,7 @@ class Preview:
         self._drawing = asyncio.Lock()
         self._process: asyncio.subprocess.Process | None = None
         self._timer: asyncio.TimerHandle | None = None
+        self._samples: dict[str, bytes] = {}
 
     def open(self) -> None:
         self._drafts.open()
@@ -51,17 +54,31 @@ class Preview:
             self._wanted, self._changed = own, now
             self._drafts.reconcile(own)
         self._user, self._asked = user, now
-        if self._timer:
-            self._timer.cancel()
-        self._timer = asyncio.get_running_loop().call_later(IDLE, self._rest)
+        self._stay_awake()
         return lambda id: (self._drafts if id in own else self._live).get(id)
 
     @property
     def settling(self) -> bool:
         return time.monotonic() - self._changed < SETTLE
 
-    async def draw(self, items: list[dict[str, Any]], width: int, height: int) -> bytes:
-        request = json.dumps({"items": items, "width": width, "height": height}).encode() + b"\n"
+    def _stay_awake(self) -> None:
+        if self._timer:
+            self._timer.cancel()
+        self._timer = asyncio.get_running_loop().call_later(IDLE, self._rest)
+
+    async def draw_sample(self, sample: dict[str, Any], width: int, height: int) -> bytes:
+        """Draw a page that no plugin has to run for. The same one is drawn only once."""
+        key = json.dumps([sample, width, height], sort_keys=True)
+        if key not in self._samples:
+            self._stay_awake()
+            png = await self.draw(sample["items"], width, height, now=sample["now"])
+            while len(self._samples) >= MAX_SAMPLES:
+                del self._samples[next(iter(self._samples))]
+            self._samples[key] = png
+        return self._samples[key]
+
+    async def draw(self, items: list[dict[str, Any]], width: int, height: int, **more: Any) -> bytes:
+        request = json.dumps({"items": items, "width": width, "height": height} | more).encode() + b"\n"
         async with self._drawing:
             done = False
             try:

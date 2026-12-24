@@ -64,6 +64,27 @@ def test_undo_restores_the_previous_config(board):
     assert board.size() == 5
 
 
+def test_undo_can_be_looked_at_first(board):
+    phone = board.phone()
+    assert phone.get("/api/admin/undo").status_code == 409
+    save(phone, size=5)
+    save(phone, size=6)
+    before = phone.get("/api/admin/undo").json()
+    assert before["pages"][0][0]["settings"] == {"size": 5} and before["night"]
+    assert board.size() == 6
+    assert phone.post("/api/admin/undo").json()["pages"] == before["pages"]
+
+
+def test_the_page_with_the_code_sees_a_new_device(board):
+    phone = board.phone()
+    assert [device["current"] for device in phone.get("/api/admin/devices").json()] == [True]
+    other = board.remote("192.168.0.10")
+    assert other.get("/api/admin/devices").status_code == 401
+    other.post("/api/pair", json={"code": board.code(), "name": "tablet"})
+    found = phone.get("/api/admin/devices").json()
+    assert [device["name"] for device in found][-1] == "tablet" and "token_hash" not in found[0]
+
+
 def test_unreadable_config_starts_with_defaults_and_is_kept(board):
     board.config.write_text("{oops")
     board.start()

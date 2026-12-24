@@ -25,7 +25,8 @@ def main() -> None:
         request = json.loads(line)
         width, height = request["width"], request["height"]
         surface = cairo.ImageSurface(cairo.FORMAT_RGB24, width, height)
-        draw_page(cairo.Context(surface), request["items"], width, height, datetime.now())
+        now = datetime.fromisoformat(request["now"]) if "now" in request else datetime.now()
+        draw_page(cairo.Context(surface), request["items"], width, height, now)
         png = io.BytesIO()
         surface.write_to_png(png)
         # The length goes first, so the reader knows where the picture ends.
