@@ -439,26 +439,40 @@ function fold(key, title, children, open = false) {
 
 // --- Settings with a search ----------------------------------------------
 
-const MAX_FOUND = 50;
+const MAX_FOUND = 200;
 const FRESH = 60_000;
+const FAILED = 5 * 60_000; // A service may block the Pi after some wrong logins, so do not repeat one at every click.
 const TYPING = 500; // Every search is a request to a service on the internet, so wait for the end of the word.
 const choiceFiles = new Map(); // Long lists, loaded once for each version of a plugin.
 
 /** Whether a program of the plugin finds the choices. They depend on its settings and secrets, and can change. */
 const isProgram = (file) => file.endsWith(".py");
 
+function choicesKey(plugin, file, query) {
+  const key = `${plugin.id} ${plugin.version} ${file}`;
+  return isProgram(file) ? `${key} ${JSON.stringify([draft.plugin_settings[plugin.id] ?? {}, query])}` : key;
+}
+
+/** The titles of the secrets that a plugin cannot work without and does not have yet. */
+const missingSecrets = (plugin) => Object.entries(plugin.secrets)
+  .filter(([name, spec]) => spec.required && !state.secrets[plugin.id]?.includes(name))
+  .map(([, spec]) => spec.title);
+
 /** With a query, the program itself searches for it. An empty one asks what the current value is called. */
-function loadChoices(plugin, file, query) {
-  let key = `${plugin.id} ${plugin.version} ${file}`;
+async function loadChoices(plugin, file, query) {
+  const missing = isProgram(file) ? missingSecrets(plugin) : [];
+  if (missing.length) throw new Error(`공통 설정에 먼저 입력하세요: ${missing.join(", ")}`);
+  const key = choicesKey(plugin, file, query);
   const settings = draft.plugin_settings[plugin.id] ?? {};
-  if (isProgram(file)) key += ` ${JSON.stringify([settings, query])}`;
   if (!choiceFiles.has(key)) {
     const path = `/api/admin/plugins/${encodeURIComponent(plugin.id)}/choices/${encodeURIComponent(file)}`;
     const request = isProgram(file) ? api("POST", path, { settings, query }) : api("GET", path);
     const loading = request.then((all) => all.map((one) => ({ ...one, text: searchable(Object.values(one).join(" ")) })));
-    loading.catch(() => choiceFiles.delete(key)); // Try again next time.
+    const forget = () => choiceFiles.get(key) === loading && choiceFiles.delete(key);
     choiceFiles.set(key, loading);
-    if (isProgram(file)) setTimeout(() => choiceFiles.get(key) === loading && choiceFiles.delete(key), FRESH);
+    // Only programs without a query have a button to try again, see connectionCheck().
+    const again = isProgram(file) && query === undefined ? FAILED : 0;
+    loading.then(() => isProgram(file) && setTimeout(forget, FRESH), () => (again ? setTimeout(forget, again) : forget()));
   }
   return choiceFiles.get(key);
 }
@@ -477,6 +491,9 @@ function findChoices(all, query) {
   const first = (one) => searchable(one.title).startsWith(start);
   return [...found.filter(first), ...found.filter((one) => !first(one))];
 }
+
+const howMany = (found) => (found.length > MAX_FOUND
+  ? `${found.length}개 중 ${MAX_FOUND}개만 보입니다. 더 자세히 입력하세요` : `${found.length}개`);
 
 let searchCount = 0;
 
@@ -499,6 +516,10 @@ function searchField(label, spec, value, plugin, set) {
   let shown = ""; // What the field says without a search.
   let latest; // The request whose answer counts.
   let typing; // The timer until the program searches.
+
+  const popup = h("div", { className: "popup" }, status, list); // Over the page, so that nothing moves away from a click.
+
+  popup.onmousedown = (event) => event.preventDefault(); // Dragging its scrollbar would close it.
 
   const say = (el, text) => {
     el.textContent = text;
@@ -566,13 +587,13 @@ function searchField(label, spec, value, plugin, set) {
     input.setAttribute("aria-expanded", !list.hidden);
     mark(-1);
     list.scrollTop = 0;
-    say(status, found.length ? `${found.length}개` : problem);
+    say(status, found.length ? howMany(found) : problem);
   };
   const search = (event) => {
     if (spec.query) return ask();
     const query = input.value.trim();
     say(chosen, ""); // It describes the old choice.
-    if (!query) return close();
+    if (!query) return browse();
     const found = findChoices(all, query);
     // Halfway through a Korean syllable nothing may match, although the finished one will.
     if (!found.length && event?.isComposing) return;
@@ -585,8 +606,11 @@ function searchField(label, spec, value, plugin, set) {
     mark(-1);
     list.scrollTop = 0;
     if (!found.length) say(status, "검색 결과가 없습니다");
-    else say(status, found.length > MAX_FOUND ? `${found.length}개 중 ${MAX_FOUND}개만 보입니다. 더 자세히 입력하세요` : `${found.length}개`);
+    else say(status, howMany(found));
   };
+
+  /** Everything there is, for people who do not know what to type. */
+  const browse = () => (all.length ? show(all, "") : close());
 
   const load = async () => {
     const loading = latest = loadChoices(plugin, spec.choices, spec.query ? "" : undefined);
@@ -597,14 +621,14 @@ function searchField(label, spec, value, plugin, set) {
       all = loaded;
     } catch (error) {
       if (loading !== latest) return;
-      problem = isProgram(spec.choices) ? error.message : "검색 목록을 불러오지 못했습니다";
-      if (!spec.query) problem += ". 값을 직접 입력할 수 있습니다";
+      problem = isProgram(spec.choices) ? error.message : "검색 목록을 불러오지 못했습니다. 값을 직접 입력할 수 있습니다";
     }
     const focused = document.activeElement === input;
     if (focused && input.value !== shown) search();
     else {
       showChosen();
       if (focused) input.select();
+      if (focused && !spec.query && !problem) browse();
     }
     if (problem) say(chosen, problem);
   };
@@ -614,8 +638,13 @@ function searchField(label, spec, value, plugin, set) {
   input.oninput = search;
   input.onfocus = () => {
     input.select();
-    if (isProgram(spec.choices) && !spec.query) load(); // The address or the token may be another one by now.
+    if (!spec.query) load(); // The address or the token may be another one by now.
   };
+  input.onclick = () => {
+    if (!spec.query && list.hidden && input.value === shown) browse(); // It may have been closed with Escape.
+  };
+  input.dataset.choices = plugin.id;
+  input.addEventListener("refresh", load);
   input.onblur = () => {
     if (!input.value.trim() && value) pick("");
     else showChosen();
@@ -628,7 +657,8 @@ function searchField(label, spec, value, plugin, set) {
       showChosen();
       close();
     } else if (event.key === "Enter" && count) {
-      list.children[Math.max(active, 0)].click();
+      if (active >= 0 || input.value !== shown) list.children[Math.max(active, 0)].click();
+      else close(); // Nothing was typed, so the first of all choices is not what is meant.
     } else if ((event.key === "ArrowDown" || event.key === "ArrowUp") && count) {
       const step = event.key === "ArrowDown" ? 1 : -1;
       mark(active < 0 && step < 0 ? count - 1 : (active + step + count) % count);
@@ -637,7 +667,8 @@ function searchField(label, spec, value, plugin, set) {
   };
   load();
 
-  const wrapper = h("div", { className: "field" }, h("label", { htmlFor: id, textContent: label }), input, status, list, chosen);
+  const wrapper = h("div", { className: "field" }, h("label", { htmlFor: id, textContent: label }),
+    h("div", { className: "combo" }, input, popup), chosen);
   return spec.description ? h("div", {}, wrapper, h("p", { className: "hint", textContent: spec.description })) : wrapper;
 }
 
@@ -699,11 +730,65 @@ function widgetFields(widget, item, key) {
 
 /** The settings and secrets that all widgets of a plugin share. */
 function sharedFields(plugin) {
+  const connection = connectionCheck(plugin);
+  const settings = h("div", {}, ...schemaFields(plugin.settings, draft.plugin_settings[plugin.id], plugin));
+  settings.addEventListener("input", () => connection?.clear());
   return [
-    ...schemaFields(plugin.settings, draft.plugin_settings[plugin.id], plugin),
-    ...Object.entries(plugin.secrets).map(([name, spec]) => secretField(plugin, name, spec)),
+    ...(settings.children.length ? [settings] : []),
+    ...Object.entries(plugin.secrets).map(([name, spec]) => secretField(plugin, name, spec, connection)),
+    ...(connection ? [connection.el] : []),
   ];
 }
+
+/** The program that lists all choices of a plugin. It needs the shared settings, so it also shows whether they work. */
+const listingProgram = (plugin) => plugin.widgets.flatMap((widget) => Object.values(widget.settings.properties ?? {}))
+  .find((spec) => spec.format === "search" && isProgram(spec.choices) && !spec.query)?.choices;
+
+/** Tries the shared settings as they are typed, before they are saved. Null if there is nothing to try them with. */
+function connectionCheck(plugin) {
+  const file = listingProgram(plugin);
+  if (!file) return null;
+  const result = h("p", { className: "hint grow" });
+  result.setAttribute("role", "status");
+  let latest = 0; // The check whose answer counts.
+
+  const say = (text, wrong = false) => {
+    result.textContent = text;
+    result.classList.toggle("warning", wrong);
+  };
+  const clear = () => {
+    latest += 1;
+    say("");
+  };
+  const check = async () => {
+    const run = ++latest;
+    say("연결하는 중…");
+    let text, wrong = false;
+    try {
+      const found = await loadChoices(plugin, file);
+      const same = (one) => JSON.stringify(one.plugin_settings[plugin.id] ?? {});
+      const unsaved = same(draft) !== same(state) ? ". 저장을 눌러야 Pi 화면에 적용됩니다" : "";
+      text = `연결됨 · ${found.length}개를 찾았습니다${unsaved}`;
+    } catch (error) {
+      [text, wrong] = [error.message, true];
+    }
+    if (run !== latest) return;
+    say(text, wrong);
+    for (const input of document.querySelectorAll("[data-choices]")) {
+      if (input.dataset.choices === plugin.id) input.dispatchEvent(new Event("refresh"));
+    }
+  };
+  const again = () => {
+    forgetChoices(plugin);
+    return check();
+  };
+  // What is known already is shown at once, but opening a page is no reason to connect.
+  queueMicrotask(() => choiceFiles.has(choicesKey(plugin, file)) && check());
+  const el = h("div", { className: "row check" }, result, button("연결 확인", guarded(again), { title: `${plugin.name} 연결 확인` }));
+  return { el, clear, check };
+}
+
+const needsConnection = (plugin) => Object.keys(plugin.secrets).length > 0;
 
 const nameOf = (item) => widgetOf(item)?.name ?? `${item.plugin}/${item.widget}`;
 const pageName = (page) => page.map(nameOf).join(" + ") || "빈 페이지";
@@ -806,16 +891,19 @@ function pageEditor(page, index) {
     render();
   };
   const plugins = [...new Set(page.map((item) => item.plugin))].map(pluginById).filter(Boolean);
-  const shared = plugins.map((plugin) => [plugin, sharedFields(plugin)]).filter(([, fields]) => fields.length);
+  const shared = (first) => plugins.filter((plugin) => needsConnection(plugin) === first)
+    .map((plugin) => [plugin, sharedFields(plugin)]).filter(([, fields]) => fields.length)
+    .map(([plugin, fields]) => fold(`shared ${plugin.id}`, `${plugin.name} 공통 설정`, fields,
+      state.backends[plugin.id]?.status === "setup" || missingSecrets(plugin).length > 0));
   return h("div", { className: "page" },
     h("div", { className: "row" }, h("h2", { className: "grow", textContent: name }),
       ...(draft.pages.length > 1 ? moveButtons(draft.pages, index, "페이지", (next) => (selected = next)) : []),
       button("삭제", remove, { className: "danger", title: `${name} 페이지 삭제` })),
     h("div", { className: "row show" }, h("p", { id: "show-status", className: "hint grow", role: "status" }),
       button("Pi에 표시", showOnPi, { id: "show-page", disabled: true })),
+    ...shared(true), // Without a connection, there is nothing to choose for the widgets.
     ...page.map((_, i) => widgetPart(page, i)),
-    ...shared.map(([plugin, fields]) =>
-      fold(`shared ${plugin.id}`, `${plugin.name} 공통 설정`, fields, state.backends[plugin.id]?.status === "setup")),
+    ...shared(false),
     button(page.length ? "옆에 위젯 나란히 놓기" : "위젯 넣기", () => pickWidget("이 페이지에 넣을 위젯", (item) => {
       page.push(item);
       render();
@@ -1151,7 +1239,7 @@ async function watchBackends() {
 document.addEventListener("visibilitychange", watchBackends);
 
 // Saved at once and apart from the other settings, as the server never sends a secret back.
-function secretField(plugin, name, spec) {
+function secretField(plugin, name, spec, connection) {
   const path = `/api/admin/plugins/${encodeURIComponent(plugin.id)}/secrets/${encodeURIComponent(name)}`;
   const box = h("div", { className: "secret" });
   const stored = () => state.secrets[plugin.id]?.includes(name) ?? false;
@@ -1162,6 +1250,8 @@ function secretField(plugin, name, spec) {
     forgetChoices(plugin);
     draw();
     watchBackends();
+    if (saved) connection?.check();
+    else connection?.clear();
   };
 
   const draw = (editing = !stored()) => {
