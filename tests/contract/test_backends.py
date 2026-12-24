@@ -397,7 +397,9 @@ def picture(client, body):
         answer = client.post("/api/admin/picture", json=body)
         return answer if answer.status_code != 204 else None
 
-    return until(ask, 20)
+    answer = until(ask, 20)
+    assert answer.status_code == 200, answer.text
+    return answer
 
 
 def size(png):

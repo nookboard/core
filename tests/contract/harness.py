@@ -119,7 +119,7 @@ class Board:
         self.arguments = ["--store", self.store.as_uri(), "--releases", self.releases.as_uri()]
         self.environment = {}
         self.process = None
-        for folder in (self.plugins, self.folder, path / "bin"):
+        for folder in (self.plugins, self.folder, path / "bin", path / "run"):
             folder.mkdir(parents=True)
         self.state = path / "fakes.json"
         self.state.write_text(json.dumps(fakes.START))
@@ -141,7 +141,7 @@ class Board:
     def surroundings(self):
         return {
             **os.environ, "PATH": f"{self.path / 'bin'}:{os.environ['PATH']}", "HOME": str(self.home),
-            "FAKE_STATE": str(self.state), "PYTHONPATH": str(CORE), **self.environment,
+            "XDG_RUNTIME_DIR": str(self.path / "run"), "FAKE_STATE": str(self.state), "PYTHONPATH": str(CORE), **self.environment,
         }
 
     def start(self):
