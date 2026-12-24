@@ -1,6 +1,17 @@
 # 코어 서버 Rust 이식 계획
 
-2026-12-24 작성. 기준은 0.14.0입니다. 아직 구현한 것은 없습니다.
+2026-12-24 작성. 기준은 0.14.0입니다.
+
+**상태:** 서버를 모두 옮겼고 Python 서버를 지웠습니다. 남은 것은 실제 Pi에서 하는 확인(완료 조건 5, 6과 24시간 실행)과 배포입니다. 아래의 체크하지 않은 항목이 그것입니다.
+
+## 계획과 달라진 점
+
+- `Screen`, `Device`, `Sandbox`, `CoreUpdates` trait는 만들지 않았습니다. 구현이 하나씩뿐이라 `platform/` 모듈로 나누기만 했습니다. 다른 OS를 지원할 때 만듭니다.
+- `reqwest` 대신 `ureq`, `qrcode` 대신 `qrcodegen`을 씁니다. 서버가 가끔 파일 하나를 받을 뿐이라 더 작은 쪽을 골랐습니다.
+- TLS의 암호화는 `ring`이 맡습니다. 세 가지 프로세서용으로 C++ 도구 없이 빌드됩니다.
+- 계약 테스트는 정해 둔 0.14.0 설정 폴더 대신 진짜 0.14.0을 설치해 만든 설정으로 업데이트를 연습합니다.
+- 두 서버를 비교하는 도구를 더 만들었습니다: 매니페스트 1만 건(`compare_plugins.py`), 공식 플러그인을 모두 실행한 상태의 API 응답 전체(`compare_servers.py`).
+- 0.14.0은 배포한 적이 없어 사용자는 0.13.0 이하에서 넘어옵니다. 업데이터 코드는 0.14.0과 같습니다.
 
 ## 목표
 
@@ -46,22 +57,22 @@ core/
 │   ├── nookboard-view/     # 화면 형식, 시각 형식, 아이콘 경로. 파일과 네트워크를 쓰지 않음
 │   └── nookboard-server/
 │       └── src/
-│           ├── main.rs     # 명령 처리. 어댑터를 고르는 유일한 곳
+│           ├── main.rs     # 명령 처리
 │           ├── api/        # 요청과 응답, 접근 제한
 │           ├── config, vault, access
 │           ├── plugins, install, store, updates
 │           ├── backends, preview
-│           └── platform/   # trait와 linux 구현
+│           └── platform/   # 화면, Wi-Fi, 격리, 업데이트. 리눅스에 의존하는 곳
 ├── nookboard/              # 남는 Python: __main__(연결), updater, native, sdk
 └── tests/contract/         # 두 서버에 똑같이 돌리는 테스트
 ```
 
-- 어댑터는 `Screen`, `Device`, `Sandbox`, `CoreUpdates` 네 가지입니다. 공통 코드에는 OS 분기를 넣지 않습니다.
+- 리눅스에 의존하는 코드는 `platform/`에만 둡니다. 공통 코드에는 OS 분기를 넣지 않습니다.
 - 격리를 쓸 수 없으면 플러그인을 실행하지 않고 오류를 표시합니다.
 - 서버 상태는 한 곳에 두고, 잠근 채로 기다리지 않습니다. Python 서버의 `changing` 잠금만 비동기 잠금으로 옮깁니다. 지금 코드는 단일 스레드를 전제로 하므로 Tokio도 `current_thread`로 실행합니다.
 - 플러그인마다 태스크 하나가 프로세스를 끝까지 책임집니다. 이전 프로세스가 끝나기 전에는 새로 띄우지 않습니다.
 
-주요 크레이트: `axum`, `tokio`, `serde`, `jsonschema`, `reqwest`(rustls), `zip`, `qrcode`, `jiff`. 버전은 1단계에서 고정합니다.
+주요 크레이트: `axum`, `tokio`, `serde`, `jsonschema`, `ureq`(rustls), `zip`, `qrcodegen`, `jiff`. 버전은 `Cargo.lock`에 고정합니다.
 
 ## 바꾸면 안 되는 것
 
@@ -90,8 +101,8 @@ core/
 
 ### 0. 기준 고정
 
-- [ ] 작업 중인 0.14.0 변경을 커밋하고 배포한다. `core`와 `plugins` 모두 커밋하지 않은 변경이 있다.
-- [ ] CI와 같은 `debian:trixie` ARM64 컨테이너에서 전체 테스트를 실행한다.
+- [ ] 작업 중인 0.14.0 변경을 커밋하고 배포한다. 커밋은 했고, 따로 배포하지 않고 0.15.0에 포함한다.
+- [x] CI와 같은 `debian:trixie` ARM64 컨테이너에서 전체 테스트를 실행한다.
 - [ ] Pi에서 0.14.0의 PSS, 시작 시간, `/api/display/state` 응답 시간을 기록한다.
 
 **확인:** 컨테이너에서 실패가 없고, 건너뛴 테스트마다 이유가 기록되어 있다.
@@ -100,19 +111,19 @@ core/
 
 지금 테스트는 `create_app`과 Python 함수를 직접 부르므로 Rust 서버를 검사할 수 없습니다.
 
-- [ ] `NOOKBOARD_SERVER`로 받은 명령을 실행하고 실제 HTTP로 요청하는 `tests/contract/`를 만든다.
-- [ ] `nmcli`, `wlr-randr`, `grim`, `systemctl`, `systemd-run`은 `PATH`에 놓은 가짜 프로그램으로 대신한다. 테스트가 실제 기기를 재부팅하거나 네트워크를 바꾸면 안 된다.
-- [ ] 모든 API 경로, 권한 거부, 파일 형식, 플러그인 수명, 스토어, 되돌리기를 다룬다.
-- [ ] 실제 0.14.0이 만든 설정 폴더를 테스트 데이터로 저장한다. 비밀값과 토큰은 가짜로 만든다.
-- [ ] `scripts/verify-port.sh`를 만든다.
+- [x] `NOOKBOARD_SERVER`로 받은 명령을 실행하고 실제 HTTP로 요청하는 `tests/contract/`를 만든다.
+- [x] `nmcli`, `wlr-randr`, `grim`, `systemctl`, `systemd-run`은 `PATH`에 놓은 가짜 프로그램으로 대신한다. 테스트가 실제 기기를 재부팅하거나 네트워크를 바꾸면 안 된다.
+- [x] 모든 API 경로, 권한 거부, 파일 형식, 플러그인 수명, 스토어, 되돌리기를 다룬다.
+- [x] 실제 0.14.0이 만든 설정을 새 버전이 읽는지 검사한다. 비밀값과 토큰은 가짜로 만든다. (`scripts/port/rehearse.py`)
+- [x] `scripts/verify-port.sh`를 만든다.
 
 **확인:** Python 서버가 전부 통과한다. API 경로마다 테스트가 하나 이상 있는지 스크립트가 검사한다.
 
 ### 2. 화면 검증
 
-- [ ] `views.py`와 `notation.py`를 `nookboard-view`로 옮긴다. 글자 수 제한은 바이트가 아니라 문자로 센다.
-- [ ] `nookboard check-view`와 `nookboard check-plugin <폴더>` 명령을 만든다. 플러그인 저장소의 테스트가 지금은 `nookboard.views`와 `nookboard.plugins`를 import하므로 이 명령으로 바꿔야 한다.
-- [ ] 예시 화면과 모든 테마의 출력, 이를 무작위로 변형한 10만 건을 두 구현에 넣고 비교한다.
+- [x] `views.py`와 `notation.py`를 `nookboard-view`로 옮긴다. 글자 수 제한은 바이트가 아니라 문자로 센다.
+- [x] `nookboard check-view`와 `nookboard check-plugin <폴더>` 명령을 만든다. 플러그인 저장소의 테스트가 지금은 `nookboard.views`와 `nookboard.plugins`를 import하므로 이 명령으로 바꿔야 한다.
+- [x] 예시 화면과 모든 테마의 출력, 이를 무작위로 변형한 10만 건을 두 구현에 넣고 비교한다.
 
 **확인:** 통과 여부와 정규화한 JSON의 차이가 0건이다. 어떤 입력에도 패닉이 없다.
 
@@ -120,46 +131,46 @@ core/
 
 이식에서 가장 어려운 부분이라 API보다 먼저 합니다.
 
-- [ ] 매니페스트, 설정 스키마, 플러그인 검색을 옮긴다.
-- [ ] `bwrap` 실행, 메시지 처리, 재시도, 종료, 선택지 찾기를 옮긴다.
-- [ ] 글꼴과 테마 목록이 Python 쪽과 다르면 실패하는 테스트를 넣는다.
+- [x] 매니페스트, 설정 스키마, 플러그인 검색을 옮긴다.
+- [x] `bwrap` 실행, 메시지 처리, 재시도, 종료, 선택지 찾기를 옮긴다.
+- [x] 글꼴과 테마 목록이 Python 쪽과 다르면 실패하는 테스트를 넣는다.
 
 **확인:** 공식 플러그인이 모두 실행되어 첫 화면을 보낸다. 설정을 빠르게 100번 바꾼 뒤 남은 프로세스가 없다. 플러그인에서 홈 폴더가 보이지 않고, 권한이 없으면 네트워크에 연결되지 않는다.
 
 ### 4. 서버 API
 
-- [ ] 접근 제한, 등록, 쿠키를 먼저 옮긴다.
-- [ ] 설정 저장과 되돌리기, 비밀값, 화면 상태, 관리 API를 옮긴다.
-- [ ] ZIP 설치와 스토어를 옮긴다. 경로 탈출, 파일 수, 압축을 푼 크기 제한을 유지한다. 크기는 ZIP에 적힌 값이 아니라 실제로 푼 양으로도 검사한다.
-- [ ] 미리보기는 기존 `nookboard.native.picture` 프로세스를 그대로 쓴다.
+- [x] 접근 제한, 등록, 쿠키를 먼저 옮긴다.
+- [x] 설정 저장과 되돌리기, 비밀값, 화면 상태, 관리 API를 옮긴다.
+- [x] ZIP 설치와 스토어를 옮긴다. 경로 탈출, 파일 수, 압축을 푼 크기 제한을 유지한다. 크기는 ZIP에 적힌 값이 아니라 실제로 푼 양으로도 검사한다.
+- [x] 미리보기는 기존 `nookboard.native.picture` 프로세스를 그대로 쓴다.
 
 **확인:** 기기 제어를 뺀 계약 테스트가 통과한다. 기존 관리 화면을 브라우저로 열어 등록, 페이지 편집, 저장, 설치, 되돌리기를 끝까지 해 본다.
 
 ### 5. 리눅스 어댑터
 
-- [ ] 화면 설정과 캡처, Wi-Fi와 자동 재연결, 터치 보정을 옮긴다.
-- [ ] 업데이트 확인, 진행 상황 읽기, 업데이터 실행을 옮긴다. 업데이트 자체는 `updater.py`가 한다.
-- [ ] GTK 화면이 쓰는 `DEVICE`와 `TARGETS`를 서버용 `calibration.py`에서 분리한다.
-- [ ] `wlr-randr`와 `nmcli`가 없는 일반 리눅스에서도 서버와 관리 화면이 뜨는지 확인한다.
+- [x] 화면 설정과 캡처, Wi-Fi와 자동 재연결, 터치 보정을 옮긴다.
+- [x] 업데이트 확인, 진행 상황 읽기, 업데이터 실행을 옮긴다. 업데이트 자체는 `updater.py`가 한다.
+- [x] GTK 화면이 쓰는 `DEVICE`와 `TARGETS`를 서버용 `calibration.py`에서 분리한다.
+- [x] `wlr-randr`와 `nmcli`가 없는 일반 리눅스에서도 서버와 관리 화면이 뜨는지 확인한다.
 
 **확인:** 계약 테스트가 전부 통과한다. `cargo clippy -- -D warnings`에 경고가 없다.
 
 ### 6. 배포와 전환 연습
 
-- [ ] 연결 코드, 빈 `requirements.txt`, CPU별 바이너리를 배포 파일에 넣는다. 지금 `release.py`는 `git archive`만 쓰므로 바이너리를 추가하도록 고친다.
-- [ ] 버전은 `nookboard/__init__.py`에서만 관리하고 Rust 빌드가 그 값을 읽는다.
-- [ ] CI에서 세 가지 바이너리를 빌드한다. `aarch64`와 `x86_64`는 계약 테스트 전체를, `armv7l`은 QEMU에서 `check`와 서버 시작을 확인한다.
-- [ ] `--releases file://...`로 공개하지 않은 배포판을 써서 업데이트, 되돌리기, 다시 업데이트, 고장 복구를 연습한다.
+- [x] 연결 코드, 빈 `requirements.txt`, CPU별 바이너리를 배포 파일에 넣는다. 지금 `release.py`는 `git archive`만 쓰므로 바이너리를 추가하도록 고친다.
+- [x] 버전은 `nookboard/__init__.py`에서만 관리하고 Rust 빌드가 그 값을 읽는다.
+- [ ] CI에서 세 가지 바이너리를 빌드한다. 워크플로는 작성했고, 처음 배포할 때 실제로 실행된다. `aarch64`와 `x86_64`는 계약 테스트 전체를, `armv7l`은 QEMU에서 `check`와 서버 시작을 확인한다.
+- [x] `--releases file://...`로 공개하지 않은 배포판을 써서 업데이트, 되돌리기, 다시 업데이트, 고장 복구를 연습한다.
 - [ ] 새 Raspberry Pi OS에서 `install.py`로 첫 설치를 한다. 이 파일은 배포판에서 `nookboard/*.py`를 꺼내 업데이터를 실행한다.
 
 **확인:** 완료 조건 3과 4. 실제 Pi에서 완료 조건 5와 6. Pi에서 24시간 동안 서버가 재시작하지 않고 메모리가 계속 늘지 않는다.
 
 ### 7. Python 서버 삭제와 배포
 
-- [ ] `app.py`, `backends.py`, `plugins.py`, `views.py` 등 서버 전용 Python 코드와 의존성을 지운다. `updater.py`, `local.py`, `night.py`, `notation.py`, `fonts.py`, `outputs.py`, `native/`, `sdk/`는 남긴다.
-- [ ] 서버 내부를 부르던 Python 테스트를 지운다. 같은 동작을 계약 테스트나 Rust 테스트가 다루는지 먼저 확인한다.
-- [ ] `plugins` 저장소의 테스트와 도구를 새 명령으로 바꾼다.
-- [ ] README와 CHANGELOG를 고치고 0.15.0으로 배포한다.
+- [x] `app.py`, `backends.py`, `plugins.py`, `views.py` 등 서버 전용 Python 코드와 의존성을 지운다. `updater.py`, `local.py`, `night.py`, `notation.py`, `fonts.py`, `outputs.py`, `native/`, `sdk/`는 남긴다.
+- [x] 서버 내부를 부르던 Python 테스트를 지운다. 같은 동작을 계약 테스트나 Rust 테스트가 다루는지 먼저 확인한다.
+- [x] `plugins` 저장소의 테스트와 도구를 새 명령으로 바꾼다.
+- [ ] README와 CHANGELOG를 고치고 0.15.0으로 배포한다. 문서는 고쳤다.
 
 **확인:** 삭제한 뒤 `scripts/verify-port.sh`를 다시 실행해 통과한다. 완료 조건 7.
 

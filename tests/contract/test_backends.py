@@ -181,6 +181,16 @@ def test_a_stubborn_backend_is_killed_and_never_doubled(board, run):
     assert most == 1
 
 
+def test_a_hundred_quick_changes_leave_nothing_behind(board, run):
+    phone = run(ECHO)
+    for size in range(1, 101):
+        saved(phone, pages=[[LIVE | {"settings": {"size": size}}]])
+    until(lambda: (told := board.told()) and told["start"]["widgets"][0]["settings"] == {"size": 100}, 20)
+    until(lambda: board.count() == 1)
+    children = Path(f"/proc/{board.process.pid}/task/{board.process.pid}/children").read_text().split()
+    assert len(children) == 1  # Also none that has ended and still waits for the server to notice.
+
+
 def test_a_flooding_backend_can_be_stopped(board, run):
     run(SAY + "say(ok=1)\nwhile True: print('{}' + ' ' * 5000)\n")
     board.running()
