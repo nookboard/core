@@ -43,7 +43,11 @@ impl<'a> Fields<'a> {
     }
 
     /// Reads a field that may be missing or null.
-    pub fn maybe<T>(&mut self, name: &'static str, read: impl FnOnce(&'a Value, &str) -> Checked<T>) -> Checked<Option<T>> {
+    pub fn maybe<T>(
+        &mut self,
+        name: &'static str,
+        read: impl FnOnce(&'a Value, &str) -> Checked<T>,
+    ) -> Checked<Option<T>> {
         self.known.push(name);
         match self.object.get(name) {
             None | Some(Value::Null) => Ok(None),
@@ -52,7 +56,12 @@ impl<'a> Fields<'a> {
     }
 
     /// Reads a field that has a default. Null is not the same as missing.
-    pub fn or<T>(&mut self, name: &'static str, usual: T, read: impl FnOnce(&'a Value, &str) -> Checked<T>) -> Checked<T> {
+    pub fn or<T>(
+        &mut self,
+        name: &'static str,
+        usual: T,
+        read: impl FnOnce(&'a Value, &str) -> Checked<T>,
+    ) -> Checked<T> {
         self.known.push(name);
         self.object.get(name).map_or(Ok(usual), |value| read(value, &inside(self.place, name)))
     }
@@ -115,9 +124,9 @@ pub fn one_of(words: &'static [&'static str]) -> impl Fn(&Value, &str) -> Checke
     }
 }
 
-/// Yes or no. Plugins could always write it as 0 and 1 or in words too.
-pub fn switch(value: &Value, place: &str) -> Checked<bool> {
-    let known = match value {
+/// Yes or no, as true and false or in one of the other ways that plugins could always write it.
+pub fn switch(value: &Value) -> Option<bool> {
+    match value {
         Value::Bool(on) => Some(*on),
         Value::Number(n) => match n.as_f64() {
             Some(0.0) => Some(false),
@@ -130,13 +139,18 @@ pub fn switch(value: &Value, place: &str) -> Checked<bool> {
             _ => None,
         },
         _ => None,
-    };
-    known.ok_or_else(|| Problem::new(place, "must be true or false"))
+    }
+}
+
+pub fn flag(value: &Value, place: &str) -> Checked<bool> {
+    switch(value).ok_or_else(|| Problem::new(place, "must be true or false"))
 }
 
 /// A list with a limited number of entries, each read the same way.
 pub fn list<'a, T>(
-    low: usize, high: usize, read: impl Fn(&'a Value, &str) -> Checked<T>,
+    low: usize,
+    high: usize,
+    read: impl Fn(&'a Value, &str) -> Checked<T>,
 ) -> impl Fn(&'a Value, &str) -> Checked<Vec<T>> {
     move |value, place| {
         let items = value.as_array().ok_or_else(|| Problem::new(place, "must be a list"))?;

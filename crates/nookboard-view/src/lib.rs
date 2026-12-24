@@ -8,8 +8,8 @@ pub mod notation;
 
 use std::collections::BTreeMap;
 
-use fields::{Checked, Fields, list, number, one_of, positive, switch, text, whole};
-pub use fields::Problem;
+use fields::{Checked, Fields, flag, list, number, one_of, positive, text, whole};
+pub use fields::{Problem, switch};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -227,9 +227,14 @@ impl Reader<'_> {
         };
         let zone = |value: &Value, place: &str| {
             let zone = text(60)(value, place)?;
-            if (self.is_zone)(&zone) { Ok(zone) } else { Err(Problem::new(place, format!("unknown time zone '{zone}'"))) }
+            if (self.is_zone)(&zone) {
+                Ok(zone)
+            } else {
+                Err(Problem::new(place, format!("unknown time zone '{zone}'")))
+            }
         };
-        let (value, time, zone) = (fields.maybe("value", text(500))?, fields.maybe("time", time)?, fields.maybe("zone", zone)?);
+        let (value, time, zone) =
+            (fields.maybe("value", text(500))?, fields.maybe("time", time)?, fields.maybe("zone", zone)?);
         match (value, time, zone) {
             (Some(value), None, None) => Ok(Content::Fixed { value }),
             (None, Some(time), zone) => Ok(Content::Time { time, zone }),
@@ -248,7 +253,7 @@ impl Reader<'_> {
             line: fields.or("line", 1.2, number(0.5, 3.0))?,
             spacing: fields.or("spacing", 0.0, number(-0.2, 1.0))?,
             align: fields.or("align", "left", one_of(TEXT_ALIGN))?,
-            wrap: fields.or("wrap", false, switch)?,
+            wrap: fields.or("wrap", false, flag)?,
         })
     }
 
@@ -262,7 +267,8 @@ impl Reader<'_> {
         if !(1..=32).contains(&shown.chars().count()) {
             return Err(Problem::new(fields.place, "dots show 1 to 32 characters"));
         }
-        let missing: std::collections::BTreeSet<char> = needed.into_iter().filter(|c| !glyphs.contains_key(c)).collect();
+        let missing: std::collections::BTreeSet<char> =
+            needed.into_iter().filter(|c| !glyphs.contains_key(c)).collect();
         if !missing.is_empty() {
             return Err(Problem::new(fields.place, format!("no glyph for '{}'", String::from_iter(missing))));
         }
@@ -285,7 +291,7 @@ impl Reader<'_> {
             justify: fields.or("justify", "start", one_of(JUSTIFY))?,
             bg: fields.maybe("bg", background)?,
             radius: fields.or("radius", 0.0, number(0.0, 200.0))?,
-            shadow: fields.or("shadow", false, switch)?,
+            shadow: fields.or("shadow", false, flag)?,
         })
     }
 }
@@ -300,7 +306,7 @@ fn icon(fields: &mut Fields) -> Checked<Kind> {
         };
         let path = IconPath {
             d: fields.need("d", d)?,
-            accent: fields.or("accent", false, switch)?,
+            accent: fields.or("accent", false, flag)?,
             width: fields.maybe("width", positive(24.0))?,
         };
         fields.end()?;
@@ -354,7 +360,9 @@ fn glyphs(value: &Value, place: &str) -> Checked<BTreeMap<char, String>> {
         };
         let dots = value.as_str().ok_or_else(|| Problem::new(&place, "must be text"))?;
         let rows: Vec<&str> = dots.split(' ').collect();
-        if rows.len() != 7 || !rows.iter().all(|row| (1..=8).contains(&row.len()) && row.bytes().all(|b| b"01".contains(&b))) {
+        if rows.len() != 7
+            || !rows.iter().all(|row| (1..=8).contains(&row.len()) && row.bytes().all(|b| b"01".contains(&b)))
+        {
             return Err(Problem::new(&place, "must be 7 rows of up to eight 0 and 1"));
         }
         if rows.iter().any(|row| row.len() != rows[0].len()) {

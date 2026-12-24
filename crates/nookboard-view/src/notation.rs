@@ -15,9 +15,9 @@ const MAX_NUMBER: f64 = 100.0;
 /// Whether this is `#rgb`, `#rrggbb`, `#rrggbbaa` or a known name.
 pub fn is_color(text: &str) -> bool {
     COLORS.contains(&text)
-        || text.strip_prefix('#').is_some_and(|digits| {
-            matches!(digits.len(), 3 | 6 | 8) && digits.bytes().all(|b| b.is_ascii_hexdigit())
-        })
+        || text
+            .strip_prefix('#')
+            .is_some_and(|digits| matches!(digits.len(), 3 | 6 | 8) && digits.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
 /// Splits a time format into the tokens it uses and everything else.

@@ -10,8 +10,8 @@ import struct
 import sys
 import time
 
-from ..calibration import DEVICE, TARGETS
-
+DEVICE = "ADS7846 Touchscreen"
+TARGETS = ((.12, .15), (.88, .15), (.88, .85), (.12, .85), (.5, .5))
 EVENT = struct.Struct("@llHHi")
 ABS = struct.Struct("6i")
 BTN_TOUCH = 330

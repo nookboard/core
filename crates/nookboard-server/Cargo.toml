@@ -1,7 +1,7 @@
 [package]
 name = "nookboard-server"
 description = "The server of the dashboard"
-version = "0.0.0"
+version = "0.0.0" # The real one is in nookboard/__init__.py, see build.rs.
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
@@ -12,5 +12,24 @@ path = "src/main.rs"
 
 [dependencies]
 nookboard-view = { path = "../nookboard-view" }
-serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "query", "tokio"] }
+base64 = "0.23"
+getrandom = "0.4"
+indexmap = { version = "2", features = ["serde"] }
+jiff = { version = "1", default-features = false, features = ["std"] }
+jsonschema = { version = "0.67", default-features = false }
+qrcodegen = "1.8"
+roxmltree = "0.21"
+rustix = { version = "1", features = ["fs", "process", "system"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order", "raw_value"] }
+sha2 = "0.11"
+tokio = { version = "1", features = ["io-util", "macros", "net", "process", "rt", "signal", "sync", "time"] }
+tokio-util = "0.7"
+tower-http = { version = "0.7", default-features = false, features = ["fs"] }
+ureq = { version = "3", default-features = false, features = ["platform-verifier", "rustls-no-provider"] }
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["test-util"] }

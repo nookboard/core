@@ -11,8 +11,8 @@ import subprocess
 import tempfile
 import xml.etree.ElementTree as ET
 
-DEVICE = "ADS7846 Touchscreen"
-TARGETS = ((.12, .15), (.88, .15), (.88, .85), (.12, .85), (.5, .5))
+from .native.calibrate import DEVICE, TARGETS
+
 BEGIN = "<!-- Nookboard ADS7846 -->"
 END = "<!-- /Nookboard ADS7846 -->"
 EMPTY = "<labwc_config>\n</labwc_config>\n"

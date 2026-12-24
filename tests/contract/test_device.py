@@ -1,5 +1,7 @@
 """Wi-Fi, power and the other things only the screen itself may do. The system's programs are fakes."""
 
+import time
+
 import pytest
 from harness import admin, saved, until
 
@@ -189,3 +191,12 @@ def test_a_lost_connection_does_not_disturb_the_rest(started, phone):
     assert started.display.get("/api/device/networks").status_code == 503
     assert saved(phone, loop=False)["loop"] is False
     assert until(lambda: admin(phone))
+
+
+def test_a_lost_wifi_is_joined_again(started):
+    """The server looks every 30 seconds, and does something after the third time."""
+    started.system(wlan="disconnected", active=None, routes=[])
+    time.sleep(70)
+    assert ups(started) == []
+    until(lambda: ups(started) == ["u-home"], 40)
+    assert "wifi: not connected, connecting again" in started.output()
